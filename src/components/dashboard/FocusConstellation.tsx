@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { subDays, format, isSameDay } from "date-fns";
-import { Sparkles, Check, Flame, Clock, Calendar, ChevronRight } from "lucide-react";
+import { Copy, Check, GitCommit } from "lucide-react";
 import { formatDurationSummary } from "@/lib/utils";
+import { parseTaskTitleAndTags } from "@/components/dashboard/FocusTimer";
 
 export interface FocusConstellationProps {
   todayLiveSeconds?: number;
@@ -15,24 +16,46 @@ export interface FocusConstellationProps {
 
 interface SessionLogEntry {
   id: string;
+  hash?: string;
   date: string;
   taskTitle: string;
+  rawTitle?: string;
+  tags?: string[];
   duration: number;
   mode: string;
+}
+
+function deriveHash(id: string, title: string): string {
+  const seed = `${id}-${title}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(7, "0").slice(0, 7);
+}
+
+function formatCompactDuration(totalSeconds: number): string {
+  const mins = Math.max(1, Math.round(totalSeconds / 60));
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs > 0 && rem > 0) return `${hrs}h ${rem}m`;
+  if (hrs > 0) return `${hrs}h`;
+  return `${mins}m`;
 }
 
 export const FocusConstellation: React.FC<FocusConstellationProps> = ({
   todayLiveSeconds = 0,
   todayPropSeconds,
-  dailyGoalSeconds = 3 * 3600, // Dynamic daily target in seconds
+  dailyGoalSeconds = 3 * 3600,
   className = "",
   isDimmed = false,
 }) => {
   const [persistedHistory, setPersistedHistory] = useState<Record<string, number>>({});
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [copiedStandup, setCopiedStandup] = useState(false);
 
-  // Load history & session logs from localStorage
   const loadHistory = useCallback(() => {
     try {
       const historyMap: Record<string, number> = {};
@@ -63,69 +86,76 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
     loadHistory();
     const handleStorage = () => loadHistory();
     window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    window.addEventListener("focus_logs_updated", handleStorage);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus_logs_updated", handleStorage);
+    };
   }, [loadHistory]);
 
-  // Generate 30 days chronologically
   const days = useMemo(() => {
     return Array.from({ length: 30 }).map((_, i) => subDays(new Date(), 29 - i));
   }, []);
 
-  // Filter sessions for currently inspected day
-  const inspectedDateStr = selectedDate ? format(selectedDate, "yyyy-MM-dd") : null;
-  const inspectedDaySessions = useMemo(() => {
-    if (!inspectedDateStr) return [];
-    return sessionLogs.filter((s) => s.date === inspectedDateStr);
-  }, [inspectedDateStr, sessionLogs]);
+  const activeLogDate = selectedDate || new Date();
+  const activeDateStr = format(activeLogDate, "yyyy-MM-dd");
+  const isViewingToday = isSameDay(activeLogDate, new Date());
 
-  const inspectedTotalSeconds = inspectedDateStr
-    ? isSameDay(selectedDate!, new Date())
-      ? (typeof todayPropSeconds === "number" ? todayPropSeconds : (persistedHistory[inspectedDateStr] || 0) + todayLiveSeconds)
-      : (persistedHistory[inspectedDateStr] || 0)
-    : 0;
+  const activeDaySessions = useMemo(() => {
+    return sessionLogs.filter((s) => s.date === activeDateStr);
+  }, [activeDateStr, sessionLogs]);
+
+  const handleCopyStandup = async () => {
+    const header = `### FocusForge Standup — ${format(activeLogDate, "yyyy-MM-dd")}`;
+    const lines =
+      activeDaySessions.length > 0
+        ? activeDaySessions.map((s) => {
+            const parsed = parseTaskTitleAndTags(s.rawTitle || s.taskTitle);
+            const tags = s.tags && s.tags.length > 0 ? s.tags : parsed.tags;
+            const tagSuffix =
+              tags.length > 0 ? ` (${tags.map((t) => `\`${t}\``).join(" ")})` : "";
+            return `- **${parsed.cleanTitle}**${tagSuffix} — ${formatCompactDuration(
+              s.duration
+            )}`;
+          })
+        : ["- No focus sessions logged yet."];
+
+    const markdown = `${header}\n${lines.join("\n")}`;
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopiedStandup(true);
+      setTimeout(() => setCopiedStandup(false), 2000);
+    } catch {}
+  };
 
   return (
     <div
-      className={`w-full bg-[#0C0C0E] border border-white/[0.08] rounded-3xl p-6 shadow-2xl backdrop-blur-xl space-y-5 transition-opacity duration-500 ${
+      id="analytics-pane"
+      className={`w-full bg-[#0c0c0e] border border-zinc-800 rounded-lg p-5 sm:p-6 space-y-5 transition-opacity duration-500 ${
         isDimmed ? "opacity-50" : "opacity-100"
       } ${className}`}
     >
-      {/* 1. Header with Title & Dynamic Progress Indicator */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.06]">
-        <div>
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-zinc-100 tracking-tight font-sans">
-              30-Day Focus Constellation
-            </h3>
-          </div>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Interactive activity heatmap calibrated to your {(dailyGoalSeconds / 3600).toFixed(0)}h daily target
-          </p>
+      {/* 1. Compact 30-Day Activity Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800 font-mono text-xs">
+        <div className="flex items-center gap-2">
+          <span className="text-zinc-100 font-semibold">30D_ACTIVITY</span>
+          <span className="text-zinc-500">
+            // {(dailyGoalSeconds / 3600).toFixed(0)}h daily target
+          </span>
         </div>
 
-        {/* Legend */}
-        <div className="flex items-center gap-3 text-[10px] font-mono text-zinc-400">
-          <span className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-sm bg-zinc-950 border border-zinc-800" />
-            0%
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-sm bg-zinc-700/80 border border-zinc-600" />
-            50%
-          </span>
-          <span className="flex items-center gap-1">
-            <span
-              className="w-2.5 h-2.5 rounded-sm"
-              style={{ backgroundColor: "var(--accent-primary, #42e425)" }}
-            />
-            100% Met
-          </span>
+        <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
+          <span>Less</span>
+          <span className="w-2.5 h-2.5 rounded-[3px] bg-zinc-900 border border-zinc-800" />
+          <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-950" />
+          <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-700" />
+          <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-500" />
+          <span>More</span>
         </div>
       </div>
 
-      {/* 2. 30-Day Grid (10 cols x 3 rows on sm+) */}
-      <div className="grid grid-cols-6 sm:grid-cols-10 gap-2 sm:gap-2.5 pt-1">
+      {/* 2. GitHub-Style 30-Day Contribution Grid with Liquid Fill */}
+      <div className="grid grid-cols-10 gap-1.5 max-w-md mx-auto">
         {days.map((date, idx) => {
           const isToday = isSameDay(date, new Date());
           const isSelected = selectedDate && isSameDay(date, selectedDate);
@@ -146,9 +176,15 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
           );
           const isGoalMet = fillPercent >= 100;
           const minutes = Math.floor(totalSeconds / 60);
+          const hoursText = (totalSeconds / 3600).toFixed(1);
 
-          // Get day tasks summary
-          const daySessions = sessionLogs.filter((s) => s.date === dateKey);
+          const liquidFillClass = isGoalMet
+            ? "bg-emerald-500"
+            : fillPercent >= 50
+            ? "bg-emerald-700"
+            : fillPercent > 0
+            ? "bg-emerald-950"
+            : "bg-transparent";
 
           return (
             <div
@@ -156,163 +192,127 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
               onClick={() => setSelectedDate(isSelected ? null : date)}
               className="flex flex-col items-center group relative cursor-pointer"
             >
-              {/* Rich Glass Hover Tooltip */}
-              <div className="absolute -top-20 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center z-50 pointer-events-none transition-all duration-150">
-                <div className="bg-[#0C0C0E]/95 border border-white/[0.15] text-zinc-100 text-[11px] p-2 rounded-xl shadow-2xl whitespace-nowrap font-sans flex flex-col gap-1 backdrop-blur-xl">
-                  <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-1">
-                    <span className="font-semibold text-zinc-200">
-                      {format(date, "EEE, MMM d")}
-                    </span>
-                    <span
-                      className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold ${
-                        isGoalMet
-                          ? "bg-emerald-950 text-emerald-400"
-                          : fillPercent > 0
-                          ? "bg-zinc-800 text-zinc-300"
-                          : "text-zinc-500"
-                      }`}
-                    >
-                      {isGoalMet ? "Goal Met" : `${fillPercent}% goal`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-400">
-                    <Clock className="w-3 h-3 text-zinc-500" />
-                    <span>Logged: <strong className="text-zinc-200">{formatDurationSummary(minutes)}</strong> / {(dailyGoalSeconds / 3600).toFixed(0)}h</span>
-                  </div>
-                  {daySessions.length > 0 && (
-                    <span className="text-[10px] text-zinc-500 font-mono">
-                      {daySessions.length} focus {daySessions.length === 1 ? "session" : "sessions"} logged
-                    </span>
-                  )}
+              {/* Hover Tooltip */}
+              <div className="absolute -top-11 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center z-50 pointer-events-none">
+                <div className="bg-[#09090b] border border-zinc-800 text-zinc-100 text-[11px] px-2.5 py-1 rounded-md whitespace-nowrap font-mono">
+                  <span className="text-zinc-300">{format(date, "MMM d")}</span>
+                  <span className="text-zinc-600 mx-1.5">|</span>
+                  <span className={isGoalMet ? "text-[#10b981]" : "text-zinc-200"}>
+                    {hoursText}h ({formatDurationSummary(minutes)})
+                  </span>
                 </div>
-                <div className="w-2 h-2 bg-[#0C0C0E] border-r border-b border-white/[0.15] rotate-45 -mt-1" />
               </div>
 
-              {/* Liquid Day Tile Container */}
+              {/* Cell */}
               <div
-                className={`w-full aspect-square max-w-[52px] rounded-xl relative overflow-hidden flex flex-col items-center justify-center transition-all duration-300 group-hover:scale-105 bg-zinc-950/80 border ${
+                className={`w-full aspect-square max-w-[36px] rounded-[4px] relative overflow-hidden flex items-center justify-center bg-zinc-900 transition-colors ${
                   isSelected
-                    ? "ring-2 ring-emerald-400 border-emerald-400 shadow-[0_0_15px_rgba(66,228,37,0.3)]"
+                    ? "ring-1 ring-[#10b981]"
                     : isToday
-                    ? "ring-1 ring-zinc-300 border-zinc-400"
-                    : isGoalMet
-                    ? "border-emerald-500/60 shadow-[0_0_12px_rgba(66,228,37,0.15)]"
-                    : "border-zinc-800/80"
+                    ? "ring-1 ring-zinc-100"
+                    : "border border-zinc-800/80 group-hover:border-zinc-700"
                 }`}
               >
-                {/* Fluid Liquid Fill Level */}
                 <div
-                  className="absolute bottom-0 left-0 right-0 z-0 overflow-hidden transition-[height] duration-700 ease-out pointer-events-none"
-                  style={{
-                    height: `${fillPercent}%`,
-                    backgroundColor: isGoalMet
-                      ? "var(--accent-primary, #42e425)"
-                      : fillPercent >= 50
-                      ? "rgba(82, 82, 91, 0.75)"
-                      : fillPercent > 0
-                      ? "rgba(39, 39, 42, 0.9)"
-                      : "transparent",
-                  }}
+                  className={`absolute bottom-0 left-0 right-0 z-0 transition-[height] duration-700 ease-out pointer-events-none ${liquidFillClass}`}
+                  style={{ height: `${fillPercent}%` }}
                 />
 
-                {/* Day Number */}
                 <span
-                  className={`text-xs font-mono font-medium relative z-10 select-none transition-colors duration-200 ${
+                  className={`text-[10px] font-mono relative z-10 select-none ${
                     isGoalMet
-                      ? "text-zinc-950 font-bold"
+                      ? "text-zinc-950 font-semibold"
                       : fillPercent >= 50
-                      ? "text-zinc-100 font-semibold"
-                      : "text-zinc-400"
+                      ? "text-zinc-100"
+                      : "text-zinc-500"
                   }`}
                 >
                   {format(date, "d")}
                 </span>
-
-                {isGoalMet && (
-                  <Check className="w-2.5 h-2.5 text-zinc-950 font-bold relative z-10 -mt-0.5" />
-                )}
               </div>
-
-              {/* Day of Week Initial */}
-              <span className="text-[9px] font-mono text-zinc-500 mt-1 uppercase select-none">
-                {format(date, "EEEEE")}
-              </span>
             </div>
           );
         })}
       </div>
 
-      {/* 3. CLICK-TO-INSPECT DAY: Mini Session Breakdown Log */}
-      {selectedDate && (
-        <div className="pt-4 border-t border-white/[0.08] space-y-3 animate-in fade-in duration-200">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-              <h4 className="text-xs font-semibold text-zinc-200 font-sans">
-                Activity for {format(selectedDate, "EEEE, MMMM d, yyyy")}
-              </h4>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedDate(null)}
-              className="text-[11px] font-mono text-zinc-500 hover:text-zinc-300"
-            >
-              Close ✕
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono">
-            <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-white/[0.06]">
-              <span className="text-[10px] text-zinc-500 block">Total Focus</span>
-              <span className="text-zinc-100 font-semibold">
-                {formatDurationSummary(Math.floor(inspectedTotalSeconds / 60))}
+      {/* 3. Git-Style Session Commit Log */}
+      <div className="pt-4 border-t border-zinc-800 space-y-2.5 font-mono">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-zinc-400">
+            <GitCommit className="w-3.5 h-3.5 text-[#10b981]" />
+            <span className="text-zinc-200">
+              git log --oneline{" "}
+              <span className="text-zinc-500">
+                ({isViewingToday ? "today" : format(activeLogDate, "MMM d")})
               </span>
-            </div>
-            <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-white/[0.06]">
-              <span className="text-[10px] text-zinc-500 block">Goal Progress</span>
-              <span className="text-zinc-100 font-semibold">
-                {Math.min(100, Math.round((inspectedTotalSeconds / dailyGoalSeconds) * 100))}%
-              </span>
-            </div>
-            <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-white/[0.06] col-span-2 sm:col-span-1">
-              <span className="text-[10px] text-zinc-500 block">Target Threshold</span>
-              <span className="text-zinc-100 font-semibold">
-                {(dailyGoalSeconds / 3600).toFixed(0)} Hours
-              </span>
-            </div>
-          </div>
-
-          {/* Session Logs list */}
-          <div className="space-y-1.5 pt-1">
-            <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block">
-              Logged Work Sessions:
             </span>
-            {inspectedDaySessions.length === 0 ? (
-              <p className="text-xs text-zinc-500 font-sans italic py-1">
-                No individual session breakdown records saved for this past date.
-              </p>
-            ) : (
-              inspectedDaySessions.map((session) => (
-                <div
-                  key={session.id}
-                  className="flex items-center justify-between p-2 rounded-xl bg-zinc-950/40 border border-white/[0.04] text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    <span className="font-medium text-zinc-300">{session.taskTitle}</span>
-                    <span className="text-[9px] font-mono uppercase px-1 rounded bg-zinc-900 text-zinc-500">
-                      {session.mode}
-                    </span>
-                  </div>
-                  <span className="font-mono text-zinc-400">
-                    {Math.round(session.duration / 60)} min
-                  </span>
-                </div>
-              ))
+            {!isViewingToday && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(null)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-300 underline"
+              >
+                reset
+              </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={handleCopyStandup}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-[#09090b] hover:bg-zinc-900 text-[11px] text-zinc-300 hover:text-white transition-colors"
+          >
+            {copiedStandup ? (
+              <>
+                <Check className="w-3 h-3 text-[#10b981]" />
+                <span className="text-[#10b981]">Copied MD</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3 text-zinc-500" />
+                <span>Copy Standup MD</span>
+              </>
+            )}
+          </button>
         </div>
-      )}
+
+        <div className="space-y-1">
+          {activeDaySessions.length === 0 ? (
+            <div className="px-3 py-2.5 rounded border border-zinc-800/60 bg-[#09090b] text-[11px] text-zinc-500">
+              No commits logged {isViewingToday ? "today" : `on ${format(activeLogDate, "MMM d")}`}. Complete a session with <span className="text-zinc-300">[L]</span> to record a commit.
+            </div>
+          ) : (
+            activeDaySessions.map((session) => {
+              const hash = session.hash || deriveHash(session.id, session.taskTitle);
+              const parsed = parseTaskTitleAndTags(session.rawTitle || session.taskTitle);
+              const tags = session.tags && session.tags.length > 0 ? session.tags : parsed.tags;
+
+              return (
+                <div
+                  key={session.id}
+                  className="flex items-center justify-between gap-3 px-3 py-1.5 rounded border border-zinc-800/70 bg-[#09090b] text-xs hover:border-zinc-700/80 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-[#10b981] flex-shrink-0">{hash}</span>
+                    <span className="text-zinc-200 truncate">{parsed.cleanTitle}</span>
+                    {tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="hidden sm:inline-block px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-400 flex-shrink-0"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-zinc-400 flex-shrink-0 text-[11px]">
+                    {formatCompactDuration(session.duration)}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 };

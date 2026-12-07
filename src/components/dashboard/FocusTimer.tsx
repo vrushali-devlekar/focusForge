@@ -4,26 +4,17 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Play,
   Pause,
-  RotateCcw,
-  Target,
-  Edit2,
   X,
-  Maximize2,
-  EyeOff,
-  Shield,
   CheckCircle2,
   Plus,
-  ChevronDown,
-  ListTodo,
   Clock,
-  Sparkles,
-  Flame,
+  ChevronRight,
 } from "lucide-react";
 import soundSynthesizer from "@/lib/soundSynthesizer";
 import { MilestoneBanner } from "@/components/pomodoro/MilestoneBanner";
 import { FocusModeOverlay } from "@/components/student/FocusModeOverlay";
 
-export type TimerMode = "freeflow" | "pomodoro" | "flow50" | "target60";
+export type TimerMode = "freeflow" | "target60" | "pomodoro" | "flow50";
 
 export interface TaskItem {
   id: string;
@@ -34,7 +25,13 @@ export interface TaskItem {
 
 interface FocusTimerProps {
   onSessionLogged?: () => void;
-  onActiveSecondsChange?: (seconds: number, isRunning: boolean, todayTotal: number) => void;
+  onActiveSecondsChange?: (
+    seconds: number,
+    isRunning: boolean,
+    todayTotal: number,
+    mode: TimerMode,
+    streakDays: number
+  ) => void;
   dailyGoalSeconds?: number;
   onGoalChange?: (seconds: number) => void;
   onToggleShieldDim?: (isDimmed: boolean) => void;
@@ -51,7 +48,11 @@ export function getDailyStorageKey(date: Date = new Date()): string {
   return `focus_total_${getLocalDateString(date)}`;
 }
 
-function formatThreeColumns(totalSeconds: number): { hours: string; minutes: string; seconds: string } {
+function formatThreeColumns(totalSeconds: number): {
+  hours: string;
+  minutes: string;
+  seconds: string;
+} {
   const s = Math.max(0, totalSeconds);
   const hrs = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
@@ -63,6 +64,29 @@ function formatThreeColumns(totalSeconds: number): { hours: string; minutes: str
   };
 }
 
+export function parseTaskTitleAndTags(raw: string): {
+  cleanTitle: string;
+  tags: string[];
+} {
+  const tags = raw.match(/#[a-zA-Z0-9_-]+/g) || [];
+  const cleanTitle = raw.replace(/#[a-zA-Z0-9_-]+/g, "").replace(/\s+/g, " ").trim();
+  return {
+    cleanTitle: cleanTitle || raw.trim(),
+    tags: Array.from(new Set(tags)),
+  };
+}
+
+function generateShortHash(seed: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(7, "0").slice(0, 7);
+}
+
+const DEFAULT_PAGE_TITLE = "FocusForge | Deep Work & Flow State Forge";
+
 export const FocusTimer: React.FC<FocusTimerProps> = ({
   onSessionLogged,
   onActiveSecondsChange,
@@ -70,13 +94,11 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   onGoalChange,
   onToggleShieldDim,
 }) => {
-  // Timer Modes
   const [timerMode, setTimerMode] = useState<TimerMode>("freeflow");
   const [secondsElapsed, setSecondsElapsed] = useState<number>(0);
   const [accumulatedSeconds, setAccumulatedSeconds] = useState<number>(0);
   const [isRunning, setIsRunning] = useState<boolean>(false);
 
-  // Countdown duration if in countdown modes
   const modeDuration =
     timerMode === "pomodoro"
       ? 25 * 60
@@ -91,7 +113,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       ? secondsElapsed
       : Math.max(0, modeDuration - secondsElapsed);
 
-  // Task Queue state (persisted)
   const [tasks, setTasks] = useState<TaskItem[]>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -100,9 +121,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       } catch {}
     }
     return [
-      { id: "1", title: "Complete videos", completed: false, timeSpentSeconds: 0 },
-      { id: "2", title: "Review architectural specs", completed: false, timeSpentSeconds: 0 },
-      { id: "3", title: "Optimize render pipelines", completed: false, timeSpentSeconds: 0 },
+      { id: "1", title: "build webhook inspector #rust #tauri", completed: false, timeSpentSeconds: 0 },
+      { id: "2", title: "implement socket.io auth #backend", completed: false, timeSpentSeconds: 0 },
+      { id: "3", title: "optimize render pipeline #perf", completed: false, timeSpentSeconds: 0 },
     ];
   });
   const [activeTaskId, setActiveTaskId] = useState<string>("1");
@@ -111,17 +132,15 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const [isEditingTaskInline, setIsEditingTaskInline] = useState(false);
   const [inlineTaskText, setInlineTaskText] = useState("");
 
-  // Daily Metrics & Shield state
   const [todayFocusSeconds, setTodayFocusSeconds] = useState<number>(0);
   const [streakDays, setStreakDays] = useState<number>(1);
-  const [isShieldActive, setIsShieldActive] = useState<boolean>(true);
+  const [isShieldActive, setIsShieldActive] = useState<boolean>(false);
   const [distractionsBlocked, setDistractionsBlocked] = useState<number>(0);
   const [isZenOpen, setIsZenOpen] = useState<boolean>(false);
   const [milestoneFired, setMilestoneFired] = useState<boolean>(false);
   const [showMilestoneBanner, setShowMilestoneBanner] = useState<boolean>(false);
   const [isGoalDropdownOpen, setIsGoalDropdownOpen] = useState(false);
 
-  // Smart Idle Detection State (10 minutes = 600 seconds)
   const [isIdlePromptOpen, setIsIdlePromptOpen] = useState<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
   const idleCheckIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -136,37 +155,146 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     timeSpentSeconds: 0,
   };
 
-  // Sync tasks to localStorage
   useEffect(() => {
-    localStorage.setItem("focus_task_queue", JSON.stringify(tasks));
+    try {
+      localStorage.setItem("focus_task_queue", JSON.stringify(tasks));
+    } catch {}
   }, [tasks]);
 
-  // Load Daily Total
   const loadDailyTotal = useCallback(() => {
     try {
       const todayKey = getDailyStorageKey();
-      const raw = localStorage.getItem(todayKey);
-      const val = raw ? Number(raw) || 0 : 0;
-      setTodayFocusSeconds(val);
-      return val;
+      const rawDaily = localStorage.getItem(todayKey);
+      let total = 0;
+
+      if (rawDaily !== null) {
+        total = Number(rawDaily) || 0;
+      } else {
+        const legacy = localStorage.getItem("focusforge_stopwatch_v1");
+        if (legacy) {
+          const parsed = JSON.parse(legacy);
+          if (
+            parsed.lastSavedDate === getLocalDateString() &&
+            typeof parsed.todayFocusSeconds === "number"
+          ) {
+            total = parsed.todayFocusSeconds;
+            localStorage.setItem(todayKey, String(total));
+          }
+        }
+      }
+
+      setTodayFocusSeconds(total);
+      return total;
     } catch {
       return 0;
     }
   }, []);
 
+  // Restore wall-clock state & preferences on mount
   useEffect(() => {
-    loadDailyTotal();
-    const savedStreak = Number(localStorage.getItem("focus_streak_days") || 1);
-    setStreakDays(savedStreak);
+    try {
+      const dailyTotal = loadDailyTotal();
 
-    const savedShield = localStorage.getItem("focus_shield_active");
-    if (savedShield !== null) setIsShieldActive(savedShield === "true");
+      const savedStreak = Number(localStorage.getItem("focus_streak_days") || 1);
+      if (savedStreak) setStreakDays(savedStreak);
 
-    const savedMilestone = localStorage.getItem("focus_milestone_fired_" + getLocalDateString());
-    if (savedMilestone === "true") setMilestoneFired(true);
+      const savedShield = localStorage.getItem("focus_shield_active");
+      if (savedShield !== null) setIsShieldActive(savedShield === "true");
+
+      const savedMilestone = localStorage.getItem(
+        "focus_milestone_fired_" + getLocalDateString()
+      );
+      if (savedMilestone === "true") {
+        setMilestoneFired(true);
+      } else if (dailyTotal >= dailyGoalSeconds) {
+        setMilestoneFired(true);
+      }
+
+      const savedMode = localStorage.getItem("focus_timer_mode") as TimerMode | null;
+      if (
+        savedMode === "freeflow" ||
+        savedMode === "target60" ||
+        savedMode === "pomodoro" ||
+        savedMode === "flow50"
+      ) {
+        setTimerMode(savedMode);
+      }
+
+      const savedStart = localStorage.getItem("focus_active_start");
+      const savedAccumulated = Number(
+        localStorage.getItem("focus_active_accumulated") || 0
+      );
+      setAccumulatedSeconds(savedAccumulated);
+
+      if (savedStart) {
+        const startTimestamp = Number(savedStart);
+        if (!isNaN(startTimestamp) && startTimestamp > 0) {
+          startTimeRef.current = startTimestamp;
+          const currentElapsed =
+            savedAccumulated +
+            Math.max(0, Math.floor((Date.now() - startTimestamp) / 1000));
+          setSecondsElapsed(currentElapsed);
+          setIsRunning(true);
+        }
+      } else {
+        startTimeRef.current = null;
+        setSecondsElapsed(savedAccumulated);
+        setIsRunning(false);
+      }
+    } catch (e) {
+      console.error("Failed to restore timer state", e);
+    }
+  }, [loadDailyTotal, dailyGoalSeconds]);
+
+  // Sync wall-clock across tab visibility & storage events
+  useEffect(() => {
+    const syncFromStorage = () => {
+      if (document.visibilityState === "visible" || document.hasFocus()) {
+        const savedStart = localStorage.getItem("focus_active_start");
+        const savedAccumulated = Number(
+          localStorage.getItem("focus_active_accumulated") || 0
+        );
+        setAccumulatedSeconds(savedAccumulated);
+        loadDailyTotal();
+
+        if (savedStart) {
+          const startTimestamp = Number(savedStart);
+          startTimeRef.current = startTimestamp;
+          const currentElapsed =
+            savedAccumulated +
+            Math.max(0, Math.floor((Date.now() - startTimestamp) / 1000));
+          setSecondsElapsed(currentElapsed);
+          setIsRunning(true);
+        } else {
+          startTimeRef.current = null;
+          setSecondsElapsed(savedAccumulated);
+          setIsRunning(false);
+        }
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === "focus_active_start" ||
+        e.key === "focus_active_accumulated" ||
+        e.key?.startsWith("focus_total_")
+      ) {
+        syncFromStorage();
+      }
+    };
+
+    document.addEventListener("visibilitychange", syncFromStorage);
+    window.addEventListener("focus", syncFromStorage);
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      document.removeEventListener("visibilitychange", syncFromStorage);
+      window.removeEventListener("focus", syncFromStorage);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, [loadDailyTotal]);
 
-  // Tab distraction monitoring
+  // Distraction Shield tab monitoring
   useEffect(() => {
     if (!isRunning || !isShieldActive) return;
     const handleVisibility = () => {
@@ -178,7 +306,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [isRunning, isShieldActive]);
 
-  // Smart Idle Detection
+  // Smart Idle Detection (10 minutes)
   useEffect(() => {
     if (!isRunning) {
       if (idleCheckIntervalRef.current) clearInterval(idleCheckIntervalRef.current);
@@ -194,9 +322,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     window.addEventListener("scroll", markActive);
     window.addEventListener("click", markActive);
 
-    // Check idle every 30 seconds
     idleCheckIntervalRef.current = setInterval(() => {
-      // 10 minutes threshold = 600,000ms
       if (Date.now() - lastActivityRef.current > 600000 && !isIdlePromptOpen) {
         setIsIdlePromptOpen(true);
       }
@@ -214,34 +340,53 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   // Complete and Log Session
   const handleCompleteAndLog = useCallback(() => {
     const now = Date.now();
-    const segment = isRunning && startTimeRef.current ? Math.max(0, Math.floor((now - startTimeRef.current) / 1000)) : 0;
+    const segment =
+      isRunning && startTimeRef.current
+        ? Math.max(0, Math.floor((now - startTimeRef.current) / 1000))
+        : 0;
     const finalSession = accumulatedSeconds + segment;
     if (finalSession <= 0) return;
 
     const todayKey = getDailyStorageKey();
-    const updatedToday = todayFocusSeconds + finalSession;
+    const currentToday = Number(localStorage.getItem(todayKey) || todayFocusSeconds || 0);
+    const updatedToday = currentToday + finalSession;
     localStorage.setItem(todayKey, String(updatedToday));
     setTodayFocusSeconds(updatedToday);
 
-    // Update active task logged duration
     setTasks((prev) =>
-      prev.map((t) => (t.id === activeTask.id ? { ...t, timeSpentSeconds: t.timeSpentSeconds + finalSession } : t))
+      prev.map((t) =>
+        t.id === activeTask.id
+          ? { ...t, timeSpentSeconds: t.timeSpentSeconds + finalSession }
+          : t
+      )
     );
 
-    // Record session detail log for 30-day inspection
+    // Record git-style session commit log
     try {
+      const { cleanTitle, tags } = parseTaskTitleAndTags(activeTask.title);
       const existingHistory = JSON.parse(localStorage.getItem("focus_session_logs") || "[]");
+      const entryId = String(now);
       existingHistory.unshift({
-        id: Date.now().toString(),
+        id: entryId,
+        hash: generateShortHash(`${entryId}-${cleanTitle}`),
         date: getLocalDateString(),
-        taskTitle: activeTask.title,
+        taskTitle: cleanTitle,
+        rawTitle: activeTask.title,
+        tags,
         duration: finalSession,
         mode: timerMode,
       });
-      localStorage.setItem("focus_session_logs", JSON.stringify(existingHistory.slice(0, 100)));
+      localStorage.setItem(
+        "focus_session_logs",
+        JSON.stringify(existingHistory.slice(0, 150))
+      );
+      window.dispatchEvent(new Event("focus_logs_updated"));
     } catch {}
 
-    // Check Milestone
+    const newStreak = Math.max(streakDays, 1);
+    setStreakDays(newStreak);
+    localStorage.setItem("focus_streak_days", String(newStreak));
+
     if (updatedToday >= dailyGoalSeconds && !milestoneFired) {
       setMilestoneFired(true);
       setShowMilestoneBanner(true);
@@ -255,6 +400,8 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     setAccumulatedSeconds(0);
     setSecondsElapsed(0);
     setIsRunning(false);
+    localStorage.removeItem("focus_active_start");
+    localStorage.removeItem("focus_active_accumulated");
     onToggleShieldDim?.(false);
     onSessionLogged?.();
   }, [
@@ -265,11 +412,12 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     timerMode,
     dailyGoalSeconds,
     milestoneFired,
+    streakDays,
     onSessionLogged,
     onToggleShieldDim,
   ]);
 
-  // Timer Tick
+  // Wall-clock tick
   useEffect(() => {
     const updateElapsed = () => {
       if (startTimeRef.current) {
@@ -278,7 +426,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         const currentElapsed = accumulatedSeconds + segment;
         setSecondsElapsed(currentElapsed);
 
-        // Auto-complete countdown if target reached
         if (timerMode !== "freeflow" && currentElapsed >= modeDuration) {
           handleCompleteAndLog();
         }
@@ -286,6 +433,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
 
     if (isRunning) {
+      updateElapsed();
       intervalRef.current = setInterval(updateElapsed, 500);
     } else if (intervalRef.current) {
       clearInterval(intervalRef.current);
@@ -297,43 +445,78 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [isRunning, accumulatedSeconds, timerMode, modeDuration, handleCompleteAndLog]);
 
-  // Notify parent of active tick
+  // Live Browser Tab Title Sync
   useEffect(() => {
-    onActiveSecondsChange?.(secondsElapsed, isRunning, todayFocusSeconds);
-  }, [secondsElapsed, isRunning, todayFocusSeconds, onActiveSecondsChange]);
+    if (typeof document === "undefined") return;
+    if (isRunning) {
+      const { hours, minutes, seconds } = formatThreeColumns(displaySeconds);
+      document.title = `[${hours}:${minutes}:${seconds}] FocusForge`;
+    } else {
+      document.title = DEFAULT_PAGE_TITLE;
+    }
+    return () => {
+      document.title = DEFAULT_PAGE_TITLE;
+    };
+  }, [isRunning, displaySeconds]);
 
-  // Start / Pause
+  // Notify parent of active state
+  useEffect(() => {
+    onActiveSecondsChange?.(
+      secondsElapsed,
+      isRunning,
+      todayFocusSeconds,
+      timerMode,
+      streakDays
+    );
+  }, [secondsElapsed, isRunning, todayFocusSeconds, timerMode, streakDays, onActiveSecondsChange]);
+
   const toggleStartPause = useCallback(() => {
     const now = Date.now();
     if (!isRunning) {
       startTimeRef.current = now;
+      localStorage.setItem("focus_active_start", String(now));
+      localStorage.setItem("focus_active_accumulated", String(accumulatedSeconds));
       setIsRunning(true);
       lastActivityRef.current = now;
       if (isShieldActive) onToggleShieldDim?.(true);
     } else {
-      const segment = startTimeRef.current ? Math.max(0, Math.floor((now - startTimeRef.current) / 1000)) : 0;
+      const segment = startTimeRef.current
+        ? Math.max(0, Math.floor((now - startTimeRef.current) / 1000))
+        : 0;
       const total = accumulatedSeconds + segment;
       startTimeRef.current = null;
       setAccumulatedSeconds(total);
       setSecondsElapsed(total);
       setIsRunning(false);
+      localStorage.removeItem("focus_active_start");
+      localStorage.setItem("focus_active_accumulated", String(total));
       onToggleShieldDim?.(false);
     }
   }, [isRunning, accumulatedSeconds, isShieldActive, onToggleShieldDim]);
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     startTimeRef.current = null;
     setAccumulatedSeconds(0);
     setSecondsElapsed(0);
     setIsRunning(false);
+    localStorage.removeItem("focus_active_start");
+    localStorage.removeItem("focus_active_accumulated");
     onToggleShieldDim?.(false);
-  };
+  }, [onToggleShieldDim]);
 
-  const handleToggleShield = () => {
-    const nextVal = !isShieldActive;
-    setIsShieldActive(nextVal);
-    localStorage.setItem("focus_shield_active", String(nextVal));
-    if (isRunning) onToggleShieldDim?.(nextVal);
+  const handleToggleShield = useCallback(() => {
+    setIsShieldActive((prev) => {
+      const nextVal = !prev;
+      localStorage.setItem("focus_shield_active", String(nextVal));
+      if (isRunning) onToggleShieldDim?.(nextVal);
+      return nextVal;
+    });
+  }, [isRunning, onToggleShieldDim]);
+
+  const handleModeChange = (mode: TimerMode) => {
+    setTimerMode(mode);
+    localStorage.setItem("focus_timer_mode", mode);
+    handleReset();
   };
 
   const handleCheckOffTask = (taskId: string) => {
@@ -365,12 +548,13 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     e.preventDefault();
     if (!inlineTaskText.trim()) return;
     setTasks((prev) =>
-      prev.map((t) => (t.id === activeTask.id ? { ...t, title: inlineTaskText.trim() } : t))
+      prev.map((t) =>
+        t.id === activeTask.id ? { ...t, title: inlineTaskText.trim() } : t
+      )
     );
     setIsEditingTaskInline(false);
   };
 
-  // Keyboard navigation shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -382,6 +566,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       } else if (e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         handleCompleteAndLog();
+      } else if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleReset();
       } else if (e.key.toLowerCase() === "z" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setIsZenOpen((prev) => !prev);
@@ -389,477 +576,372 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         e.preventDefault();
         setInlineTaskText(activeTask.title);
         setIsEditingTaskInline((prev) => !prev);
+      } else if (e.key.toLowerCase() === "d" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleToggleShield();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleStartPause, handleCompleteAndLog, activeTask]);
+  }, [toggleStartPause, handleCompleteAndLog, handleReset, handleToggleShield, activeTask]);
 
   const { hours, minutes, seconds } = formatThreeColumns(displaySeconds);
   const totalCombinedSeconds = todayFocusSeconds + (isRunning ? secondsElapsed : 0);
   const todayHoursFormatted = (totalCombinedSeconds / 3600).toFixed(1);
   const goalHours = (dailyGoalSeconds / 3600).toFixed(0);
-  const milestonePercent = Math.min(Math.round((totalCombinedSeconds / dailyGoalSeconds) * 100), 100);
+  const pendingCount = tasks.filter((t) => !t.completed).length;
+  const { cleanTitle, tags } = parseTaskTitleAndTags(activeTask.title);
 
   return (
-    <div className="w-full max-w-2xl mx-auto space-y-4">
-      {/* UNIFIED HERO COMMAND CENTER */}
-      <div className="relative rounded-3xl bg-[#0C0C0E] border border-white/[0.08] p-6 sm:p-8 shadow-2xl backdrop-blur-xl overflow-hidden transition-all duration-300">
-        
-        {/* Ambient Radial Energy Glow behind digits when running */}
-        {isRunning && (
-          <div
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full blur-3xl pointer-events-none animate-pulse transition-opacity duration-700"
-            style={{
-              backgroundColor: "var(--accent-glow, rgba(66, 228, 37, 0.15))",
-            }}
-          />
-        )}
-
-        {/* 1. TOP HEADER ROW: Mode Switcher | Goal Calibration | Zen Button */}
-        <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-white/[0.06]">
-          {/* Segmented Mode Switcher */}
-          <div className="flex items-center p-1 rounded-full bg-zinc-950/80 border border-white/[0.07] text-[11px] font-mono">
+    <div className="w-full">
+      {/* Main Terminal & IDE Pane */}
+      <div className="relative rounded-lg bg-[#0c0c0e] border border-zinc-800 px-5 py-5 sm:px-7 sm:py-6">
+        {/* 1. Pane Header: Mode Tabs | Daily Target & Zen */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-800 font-mono text-xs">
+          <div className="flex items-center gap-4">
             {[
               { id: "freeflow", label: "Free Flow" },
-              { id: "target60", label: "Target 60m" },
-              { id: "pomodoro", label: "25/5 Pomo" },
-              { id: "flow50", label: "50/10 Flow" },
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setTimerMode(m.id as TimerMode);
-                  handleReset();
-                }}
-                className={`px-3 py-1 rounded-full transition-all duration-150 ${
-                  timerMode === m.id
-                    ? "bg-zinc-800 text-zinc-100 font-semibold shadow-sm"
-                    : "text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+              { id: "target60", label: "60m" },
+              { id: "pomodoro", label: "25/5" },
+              { id: "flow50", label: "50/10" },
+            ].map((m) => {
+              const isActive = timerMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleModeChange(m.id as TimerMode)}
+                  className={`pb-1.5 -mb-[1px] border-b-2 transition-colors ${
+                    isActive
+                      ? "border-zinc-100 text-zinc-100 font-medium"
+                      : "border-transparent text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Center Goal Calibration Pill */}
-          <div className="relative">
+          <div className="flex items-center gap-3 text-xs">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsGoalDropdownOpen(!isGoalDropdownOpen)}
+                className="text-zinc-400 hover:text-zinc-200 transition-colors"
+                title="Calibrate daily target"
+              >
+                Today: <span className="text-zinc-100">{todayHoursFormatted}h</span> / {goalHours}h
+              </button>
+
+              {isGoalDropdownOpen && (
+                <div className="absolute right-0 top-7 w-40 bg-[#0c0c0e] border border-zinc-800 rounded-lg p-1.5 z-30 space-y-0.5">
+                  <span className="text-[10px] text-zinc-500 px-2 py-1 block uppercase">
+                    Target / Day
+                  </span>
+                  {[2, 3, 4, 5, 6].map((hrs) => (
+                    <button
+                      key={hrs}
+                      type="button"
+                      onClick={() => {
+                        onGoalChange?.(hrs * 3600);
+                        setIsGoalDropdownOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors ${
+                        dailyGoalSeconds === hrs * 3600
+                          ? "bg-zinc-900 text-zinc-100"
+                          : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
+                      }`}
+                    >
+                      <span>{hrs}h</span>
+                      {dailyGoalSeconds === hrs * 3600 && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <span className="text-zinc-800">|</span>
+
             <button
               type="button"
-              onClick={() => setIsGoalDropdownOpen(!isGoalDropdownOpen)}
-              className="flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/80 hover:bg-zinc-900 border border-white/[0.07] text-xs font-mono text-zinc-400 hover:text-zinc-200 transition"
-              title="Click to calibrate daily target"
+              onClick={() => setIsZenOpen(true)}
+              className="text-zinc-400 hover:text-zinc-100 transition-colors"
+              title="Fullscreen Zen Focus (Z)"
             >
-              <Target className="w-3.5 h-3.5 text-zinc-400" />
-              <span>
-                Today: <strong className="text-zinc-100">{todayHoursFormatted} hrs</strong> / {goalHours}h goal
-              </span>
-              <span className="text-[10px] text-zinc-500">({milestonePercent}%)</span>
-              <ChevronDown className="w-3 h-3 text-zinc-500 ml-0.5" />
+              [ Zen (Z) ]
             </button>
-
-            {/* Goal Calibration Dropdown */}
-            {isGoalDropdownOpen && (
-              <div className="absolute top-9 left-1/2 -translate-x-1/2 w-48 bg-zinc-950 border border-zinc-800 rounded-xl p-2 shadow-2xl z-30 space-y-1">
-                <span className="text-[10px] font-mono text-zinc-500 px-2 py-1 block">
-                  Select Daily Target:
-                </span>
-                {[2, 3, 4, 5, 6].map((hrs) => (
-                  <button
-                    key={hrs}
-                    type="button"
-                    onClick={() => {
-                      onGoalChange?.(hrs * 3600);
-                      setIsGoalDropdownOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono transition ${
-                      dailyGoalSeconds === hrs * 3600
-                        ? "bg-zinc-800 text-zinc-100 font-bold"
-                        : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                    }`}
-                  >
-                    <span>{hrs} Hours / Day</span>
-                    {dailyGoalSeconds === hrs * 3600 && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: "var(--accent-primary, #42e425)" }}
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
-
-          {/* Zen Fullscreen Button */}
-          <button
-            type="button"
-            onClick={() => setIsZenOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-950/80 hover:bg-zinc-800 border border-white/[0.07] text-zinc-300 hover:text-zinc-100 text-xs font-mono transition active:scale-95"
-            title="Toggle Fullscreen Zen Focus (Z)"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            <span>Zen</span>
-          </button>
         </div>
 
-        {/* 2. CENTER STAGE: Active Task Queue Selector & Countdown Display */}
-        <div className="relative z-10 flex flex-col items-center justify-center my-6 space-y-6">
-          
-          {/* Active Task Selector Pill with inline Popover */}
-          <div className="relative w-full max-w-md">
+        {/* 2. Center Stage: Shell Prompt + Clock + Terminal Controls */}
+        <div className="flex flex-col items-center justify-center py-8 sm:py-10 space-y-7">
+          {/* CLI Shell Task Prompt */}
+          <div className="relative w-full max-w-xl flex flex-col items-center">
             {!isEditingTaskInline ? (
-              <div className="flex items-center justify-between px-4 py-2.5 rounded-2xl bg-zinc-950/70 border border-white/[0.08] shadow-inner text-xs">
+              <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs sm:text-sm">
+                <span className="text-[#10b981] font-bold select-none">&#10095;</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInlineTaskText(activeTask.title);
+                    setIsEditingTaskInline(true);
+                  }}
+                  className="text-zinc-100 hover:text-white transition-colors text-left"
+                  title="Click to edit task & #tags (T)"
+                >
+                  {cleanTitle}
+                </button>
+
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-400 font-mono"
+                  >
+                    {tag}
+                  </span>
+                ))}
+
                 <button
                   type="button"
                   onClick={() => setIsTaskQueueOpen(!isTaskQueueOpen)}
-                  className="flex items-center gap-2.5 truncate text-left flex-1 hover:text-white transition group"
-                  title="Click to view task queue"
+                  className="px-1.5 py-0.5 rounded bg-zinc-900/60 border border-zinc-800 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
+                  title="Open task queue"
                 >
-                  <span
-                    className={`w-2 h-2 rounded-full flex-shrink-0 transition-all ${
-                      isRunning ? "animate-pulse" : ""
-                    }`}
-                    style={{
-                      backgroundColor: "var(--accent-primary, #42e425)",
-                      boxShadow: isRunning ? "0 0 8px var(--accent-primary, #42e425)" : "none",
-                    }}
-                  />
-                  <span className="truncate font-medium text-zinc-200 group-hover:text-white">
-                    {activeTask.title}
-                  </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-500 border border-zinc-800 flex-shrink-0">
-                    {tasks.filter((t) => !t.completed).length} tasks
-                  </span>
+                  [{pendingCount} queued]
                 </button>
-
-                <div className="flex items-center gap-1 ml-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInlineTaskText(activeTask.title);
-                      setIsEditingTaskInline(true);
-                    }}
-                    className="p-1 text-zinc-500 hover:text-zinc-200 rounded transition"
-                    title="Edit Task Title (T)"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsTaskQueueOpen(!isTaskQueueOpen)}
-                    className="p-1 text-zinc-500 hover:text-zinc-200 rounded transition"
-                    title="Expand Queue"
-                  >
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isTaskQueueOpen ? "rotate-180" : ""}`} />
-                  </button>
-                </div>
               </div>
             ) : (
-              <form onSubmit={handleSaveInlineEdit} className="w-full flex items-center gap-2">
+              <form
+                onSubmit={handleSaveInlineEdit}
+                className="w-full max-w-md flex items-center gap-2 font-mono text-xs sm:text-sm"
+              >
+                <span className="text-[#10b981] font-bold">&#10095;</span>
                 <input
                   type="text"
                   value={inlineTaskText}
                   onChange={(e) => setInlineTaskText(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-4 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-500"
+                  onBlur={() => setIsEditingTaskInline(false)}
+                  placeholder="build webhook inspector #rust #tauri"
+                  className="flex-1 bg-transparent border-b border-zinc-700 py-0.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[#10b981]"
                   autoFocus
                 />
                 <button
-                  type="submit"
-                  className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl text-xs font-semibold"
-                >
-                  Save
-                </button>
-                <button
                   type="button"
-                  onClick={() => setIsEditingTaskInline(false)}
-                  className="p-2 text-zinc-400 hover:text-zinc-200"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setIsEditingTaskInline(false);
+                  }}
+                  className="text-zinc-500 hover:text-zinc-300"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </form>
             )}
 
-            {/* Task Queue Inline Popover Drawer */}
+            {/* Task Queue Popover */}
             {isTaskQueueOpen && (
-              <div className="absolute top-12 left-0 right-0 bg-zinc-950 border border-zinc-800 rounded-2xl p-3 shadow-2xl z-40 space-y-2 animate-in fade-in zoom-in-95 duration-150">
-                <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 px-1 pb-1 border-b border-zinc-800/80">
-                  <span className="flex items-center gap-1.5">
-                    <ListTodo className="w-3.5 h-3.5 text-zinc-500" />
-                    Today's Task Queue
-                  </span>
-                  <span className="text-[10px] text-zinc-500">Checking off logs session</span>
+              <div className="absolute top-9 w-full max-w-md bg-[#0c0c0e] border border-zinc-800 rounded-lg p-3 z-30 space-y-2 font-mono">
+                <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1.5 border-b border-zinc-800">
+                  <span>TASK_QUEUE</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsTaskQueueOpen(false)}
+                    className="hover:text-zinc-300"
+                  >
+                    [esc]
+                  </button>
                 </div>
 
                 <div className="max-h-48 overflow-y-auto space-y-1">
-                  {tasks.map((task) => (
-                    <div
-                      key={task.id}
-                      className={`flex items-center justify-between p-2 rounded-xl text-xs transition ${
-                        task.id === activeTask.id
-                          ? "bg-zinc-900 border border-zinc-700/80 text-zinc-100"
-                          : "hover:bg-zinc-900/50 text-zinc-400"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleCheckOffTask(task.id)}
-                        className="mr-2 text-zinc-600 hover:text-emerald-400 transition"
-                        title="Check off task (Logs session)"
-                      >
-                        <CheckCircle2 className={`w-4 h-4 ${task.completed ? "text-emerald-400 fill-emerald-400/20" : ""}`} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTaskId(task.id);
-                          setIsTaskQueueOpen(false);
-                        }}
-                        className={`flex-1 text-left truncate font-medium ${
-                          task.completed ? "line-through text-zinc-600" : ""
+                  {tasks.map((task) => {
+                    const parsed = parseTaskTitleAndTags(task.title);
+                    return (
+                      <div
+                        key={task.id}
+                        className={`flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors ${
+                          task.id === activeTask.id
+                            ? "bg-zinc-900 text-zinc-100"
+                            : "text-zinc-400 hover:bg-zinc-900/50"
                         }`}
                       >
-                        {task.title}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCheckOffTask(task.id)}
+                          className="mr-2 text-zinc-600 hover:text-[#10b981] transition-colors flex-shrink-0"
+                          title="Complete task & commit session"
+                        >
+                          <CheckCircle2
+                            className={`w-3.5 h-3.5 ${
+                              task.completed ? "text-[#10b981]" : ""
+                            }`}
+                          />
+                        </button>
 
-                      {task.timeSpentSeconds > 0 && (
-                        <span className="text-[10px] font-mono text-zinc-500 ml-2">
-                          {Math.round(task.timeSpentSeconds / 60)}m
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTaskId(task.id);
+                            setIsTaskQueueOpen(false);
+                          }}
+                          className={`flex-1 text-left truncate flex items-center gap-1.5 ${
+                            task.completed ? "line-through text-zinc-600" : ""
+                          }`}
+                        >
+                          <span className="truncate">{parsed.cleanTitle}</span>
+                          {parsed.tags.map((t) => (
+                            <span
+                              key={t}
+                              className="text-[10px] text-zinc-500 bg-zinc-950 border border-zinc-800 px-1 rounded flex-shrink-0"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </button>
+
+                        {task.timeSpentSeconds > 0 && (
+                          <span className="text-[10px] text-zinc-500 ml-2 flex-shrink-0">
+                            {Math.round(task.timeSpentSeconds / 60)}m
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {/* Add task input */}
-                <form onSubmit={handleAddTask} className="flex items-center gap-1.5 pt-1 border-t border-zinc-800/80">
+                <form
+                  onSubmit={handleAddTask}
+                  className="flex items-center gap-1.5 pt-1.5 border-t border-zinc-800"
+                >
+                  <ChevronRight className="w-3.5 h-3.5 text-[#10b981]" />
                   <input
                     type="text"
-                    placeholder="Add a new task to queue..."
+                    placeholder="add task #tag..."
                     value={newTaskInput}
                     onChange={(e) => setNewTaskInput(e.target.value)}
-                    className="flex-1 bg-zinc-900/90 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-700"
+                    className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
                   />
                   <button
                     type="submit"
-                    className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                    className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800"
                     title="Add Task"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3 h-3" />
                   </button>
                 </form>
               </div>
             )}
           </div>
 
-          {/* Three-Column Count-Up Readout Display with Breathing Colon & Seconds Pulse */}
-          <div className="w-full flex items-center justify-center gap-3 sm:gap-6 select-none my-1">
-            {/* HOURS */}
-            <div className="flex flex-col items-center">
-              <div className="font-righteous text-6xl sm:text-7xl md:text-8xl text-white tracking-tight tabular-nums">
-                {hours}
-              </div>
-              <span className="text-[10px] sm:text-xs font-mono tracking-widest text-zinc-500 uppercase mt-1 font-medium">
-                HOURS
-              </span>
-            </div>
+          {/* Bold Tabular Clock Readout */}
+          <div className="flex items-center justify-center gap-2 sm:gap-4 select-none">
+            <span className="font-righteous text-6xl sm:text-7xl md:text-8xl text-zinc-100 tracking-tight tabular-nums leading-none">
+              {hours}
+            </span>
 
-            {/* Separator Colon with Soft Breathing Pulse */}
-            <div className="flex flex-col items-center justify-center gap-2 pb-4">
-              <span
-                className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full transition-all duration-700 ${
-                  isRunning
-                    ? "animate-pulse"
-                    : "bg-zinc-700/80"
-                }`}
-                style={{
-                  backgroundColor: isRunning ? "var(--accent-primary, #42e425)" : undefined,
-                  boxShadow: isRunning ? "0 0 10px var(--accent-primary, #42e425)" : "none",
-                }}
-              />
-              <span
-                className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full transition-all duration-700 ${
-                  isRunning
-                    ? "animate-pulse"
-                    : "bg-zinc-700/80"
-                }`}
-                style={{
-                  backgroundColor: isRunning ? "var(--accent-primary, #42e425)" : undefined,
-                  boxShadow: isRunning ? "0 0 10px var(--accent-primary, #42e425)" : "none",
-                }}
-              />
-            </div>
+            <span
+              className={`font-mono text-4xl sm:text-5xl md:text-6xl leading-none pb-2 transition-colors duration-300 ${
+                isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
+              }`}
+            >
+              :
+            </span>
 
-            {/* MINUTES */}
-            <div className="flex flex-col items-center">
-              <div className="font-righteous text-6xl sm:text-7xl md:text-8xl text-white tracking-tight tabular-nums">
-                {minutes}
-              </div>
-              <span className="text-[10px] sm:text-xs font-mono tracking-widest text-zinc-500 uppercase mt-1 font-medium">
-                MINUTES
-              </span>
-            </div>
+            <span className="font-righteous text-6xl sm:text-7xl md:text-8xl text-zinc-100 tracking-tight tabular-nums leading-none">
+              {minutes}
+            </span>
 
-            {/* Separator Colon with Soft Breathing Pulse */}
-            <div className="flex flex-col items-center justify-center gap-2 pb-4">
-              <span
-                className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full transition-all duration-700 ${
-                  isRunning
-                    ? "animate-pulse"
-                    : "bg-zinc-700/80"
-                }`}
-                style={{
-                  backgroundColor: isRunning ? "var(--accent-primary, #42e425)" : undefined,
-                  boxShadow: isRunning ? "0 0 10px var(--accent-primary, #42e425)" : "none",
-                }}
-              />
-              <span
-                className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full transition-all duration-700 ${
-                  isRunning
-                    ? "animate-pulse"
-                    : "bg-zinc-700/80"
-                }`}
-                style={{
-                  backgroundColor: isRunning ? "var(--accent-primary, #42e425)" : undefined,
-                  boxShadow: isRunning ? "0 0 10px var(--accent-primary, #42e425)" : "none",
-                }}
-              />
-            </div>
+            <span
+              className={`font-mono text-4xl sm:text-5xl md:text-6xl leading-none pb-2 transition-colors duration-300 ${
+                isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
+              }`}
+            >
+              :
+            </span>
 
-            {/* SECONDS with subtle micro-physics tick transition */}
-            <div className="flex flex-col items-center">
-              <div
-                key={seconds}
-                className="font-righteous text-6xl sm:text-7xl md:text-8xl tracking-tight tabular-nums transition-all duration-200"
-                style={{
-                  color: isRunning ? "var(--accent-primary, #42e425)" : "#ffffff",
-                  textShadow: isRunning ? "0 0 20px var(--accent-glow, rgba(66,228,37,0.3))" : "none",
-                }}
-              >
-                {seconds}
-              </div>
-              <span className="text-[10px] sm:text-xs font-mono tracking-widest text-zinc-500 uppercase mt-1 font-medium">
-                SECONDS
-              </span>
-            </div>
+            <span
+              className={`font-righteous text-6xl sm:text-7xl md:text-8xl tracking-tight tabular-nums leading-none transition-colors duration-200 ${
+                isRunning ? "text-[#10b981]" : "text-zinc-100"
+              }`}
+            >
+              {seconds}
+            </span>
           </div>
-        </div>
 
-        {/* 3. UNIFIED CONTROL DOCK: Primary Action Button | Log Link | Shield Quick Toggle */}
-        <div className="relative z-10 w-full rounded-2xl bg-zinc-950/80 border border-white/[0.08] p-2 flex flex-wrap items-center justify-between gap-3 shadow-inner">
-          
-          {/* Primary Action Button */}
-          <button
-            type="button"
-            onClick={toggleStartPause}
-            style={{
-              backgroundColor: "var(--accent-primary, #42e425)",
-              color: "var(--accent-btn-text, #050805)",
-            }}
-            className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-7 py-2.5 rounded-xl hover:brightness-110 active:scale-[0.98] font-bold text-xs sm:text-sm transition-all shadow-lg"
-            title="Start / Pause (Space)"
-          >
-            {isRunning ? (
-              <>
-                <Pause className="w-4 h-4 fill-current" />
-                <span>Pause Session</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-4 h-4 fill-current" />
-                <span>{secondsElapsed > 0 ? "Resume Focus" : "Get Started"}</span>
-              </>
-            )}
-          </button>
+          {/* Terminal-Style Button Group */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 font-mono text-xs">
+            <button
+              type="button"
+              onClick={toggleStartPause}
+              className="bg-zinc-100 hover:bg-white text-zinc-950 font-mono font-semibold rounded-md px-4 py-2 flex items-center gap-2 transition active:scale-[0.98]"
+              title="Start / Pause (Space)"
+            >
+              {isRunning ? (
+                <>
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>{secondsElapsed > 0 ? "Resume" : "Start"}</span>
+                </>
+              )}
+            </button>
 
-          {/* Controls: Complete & Log + Reset */}
-          <div className="flex items-center gap-3 text-xs font-mono">
             <button
               type="button"
               onClick={handleCompleteAndLog}
               disabled={secondsElapsed === 0}
-              className={`font-medium flex items-center gap-1 transition ${
+              className={`px-3 py-2 rounded-md border border-zinc-800 bg-[#09090b] transition-colors ${
                 secondsElapsed > 0
-                  ? "text-zinc-200 hover:text-white cursor-pointer"
+                  ? "text-zinc-200 hover:bg-zinc-900 hover:border-zinc-700 cursor-pointer"
                   : "text-zinc-600 cursor-not-allowed"
               }`}
-              title="Complete and log session (L)"
+              title="Complete & Log Session (L)"
             >
-              <span>Complete &amp; Log</span>
-              <span
-                style={{
-                  color: secondsElapsed > 0 ? "var(--accent-primary, #42e425)" : undefined,
-                }}
-              >
-                &rarr;
-              </span>
+              Log (L)
             </button>
 
             <button
               type="button"
               onClick={handleReset}
-              className="text-zinc-500 hover:text-zinc-300 transition"
-              title="Reset Timer"
+              className="px-3 py-2 rounded-md border border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 hover:border-zinc-700 transition-colors"
+              title="Reset Timer (R)"
             >
-              Reset
+              Reset (R)
             </button>
-          </div>
 
-          {/* Integrated Distraction Shield Quick-Toggle */}
-          <div className="flex items-center gap-2 pl-2 border-l border-white/[0.08]">
             <button
               type="button"
               onClick={handleToggleShield}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono border transition ${
+              className={`px-3 py-2 rounded-md border bg-[#09090b] transition-colors ${
                 isShieldActive
-                  ? "bg-zinc-900 border-zinc-700 text-zinc-100 shadow-sm"
-                  : "bg-zinc-950/60 border-zinc-800 text-zinc-500"
+                  ? "border-[#10b981]/50 text-[#10b981] hover:bg-zinc-900"
+                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
               }`}
-              title="Toggle Distraction Shield"
+              title="Toggle Distraction Shield (D)"
             >
-              <EyeOff className={`w-3.5 h-3.5 ${isShieldActive ? "text-emerald-400" : "text-zinc-500"}`} />
-              <span className="hidden sm:inline">Shield</span>
-              <span
-                className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-bold ${
-                  isShieldActive ? "bg-emerald-950 text-emerald-400" : "bg-zinc-800 text-zinc-500"
-                }`}
-              >
-                {isShieldActive ? "ON" : "OFF"}
-              </span>
+              Shield: {isShieldActive ? "ON" : "OFF"}
+              {distractionsBlocked > 0 ? ` (${distractionsBlocked})` : ""}
             </button>
-
-            {distractionsBlocked > 0 && (
-              <span className="text-[10px] font-mono text-amber-400 bg-amber-950/60 border border-amber-800/60 px-2 py-0.5 rounded-full">
-                Blocked {distractionsBlocked}
-              </span>
-            )}
           </div>
-        </div>
-
-        {/* Hotkey Navigation Hints Bar */}
-        <div className="relative z-10 flex items-center justify-between text-[10px] font-mono text-zinc-500 pt-3 px-1">
-          <span>Press <kbd className="px-1 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">Space</kbd> Start/Pause</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">L</kbd> Log</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">Z</kbd> Zen</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">T</kbd> Edit Task</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">Ctrl+K</kbd> Palette</span>
         </div>
       </div>
 
-      {/* SMART IDLE DETECTION MODAL */}
+      {/* Smart Idle Detection Modal */}
       {isIdlePromptOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-sm bg-[#0C0C0E] border border-white/[0.1] rounded-2xl p-6 shadow-2xl text-center space-y-4">
-            <Clock className="w-8 h-8 text-amber-400 mx-auto" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm font-mono">
+          <div className="w-full max-w-sm bg-[#0c0c0e] border border-zinc-800 rounded-lg p-6 text-center space-y-4">
+            <Clock className="w-6 h-6 text-[#10b981] mx-auto" />
             <div className="space-y-1">
-              <h4 className="text-sm font-semibold text-zinc-100 font-sans">
-                Still focusing, or did you step away?
+              <h4 className="text-xs font-semibold text-zinc-100">
+                IDLE_DETECTED: &gt;10m inactivity
               </h4>
-              <p className="text-xs text-zinc-400">
-                Zero mouse or keyboard movement detected for 10+ minutes.
+              <p className="text-[11px] text-zinc-400">
+                Still focusing, or did you step away?
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">
@@ -869,7 +951,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
                   lastActivityRef.current = Date.now();
                   setIsIdlePromptOpen(false);
                 }}
-                className="flex-1 px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200 transition"
+                className="flex-1 px-3 py-2 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 transition"
               >
                 Keep Time
               </button>
@@ -881,7 +963,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
                   lastActivityRef.current = Date.now();
                   setIsIdlePromptOpen(false);
                 }}
-                className="flex-1 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
+                className="flex-1 px-3 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
               >
                 Trim 10m
               </button>
@@ -890,13 +972,11 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         </div>
       )}
 
-      {/* 3-Hour Milestone Banner */}
       <MilestoneBanner
         isOpen={showMilestoneBanner}
         onDismiss={() => setShowMilestoneBanner(false)}
       />
 
-      {/* Fullscreen Zen Mode Overlay */}
       <FocusModeOverlay
         isOpen={isZenOpen}
         onExit={() => setIsZenOpen(false)}
