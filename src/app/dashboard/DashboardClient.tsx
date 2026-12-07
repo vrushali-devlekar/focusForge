@@ -62,10 +62,10 @@ function DashboardContent({ user }: DashboardClientProps) {
     todayDailyTotal + (isTimerRunning ? liveSeconds : 0);
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col font-sans relative pb-14">
+    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col font-sans relative pb-12">
       <div
         className={`transition-opacity duration-500 ${
-          isShieldDimmed ? "opacity-60" : "opacity-100"
+          isShieldDimmed ? "opacity-50" : "opacity-100"
         }`}
       >
         <Navbar
@@ -74,11 +74,12 @@ function DashboardContent({ user }: DashboardClientProps) {
             image: userAvatar,
           }}
           onOpenThemeModal={() => setIsThemeModalOpen(true)}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           isRunning={isTimerRunning}
         />
       </div>
 
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8 space-y-5">
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-8">
         <FocusTimer
           onActiveSecondsChange={(secs, running, dailyTotal, mode, streak) => {
             setLiveSeconds(secs);

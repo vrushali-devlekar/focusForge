@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { subDays, format, isSameDay } from "date-fns";
-import { Copy, Check, GitCommit } from "lucide-react";
 import { formatDurationSummary } from "@/lib/utils";
 import { parseTaskTitleAndTags } from "@/components/dashboard/FocusTimer";
 
@@ -129,24 +128,19 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
   };
 
   return (
-    <div
+    <section
       id="analytics-pane"
-      className={`w-full bg-[#0c0c0e] border border-zinc-800 rounded-lg p-5 sm:p-6 space-y-5 transition-opacity duration-500 ${
+      className={`w-full space-y-5 transition-opacity duration-500 ${
         isDimmed ? "opacity-50" : "opacity-100"
       } ${className}`}
     >
-      {/* 1. Compact 30-Day Activity Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800 font-mono text-xs">
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-100 font-semibold">30D_ACTIVITY</span>
-          <span className="text-zinc-500">
-            // {(dailyGoalSeconds / 3600).toFixed(0)}h daily target
-          </span>
-        </div>
+      {/* 1. Compact Header & Legend */}
+      <div className="flex items-center justify-between font-mono text-xs text-zinc-500">
+        <span>30d Activity</span>
 
-        <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
+        <div className="flex items-center gap-1.5 text-[10px]">
           <span>Less</span>
-          <span className="w-2.5 h-2.5 rounded-[3px] bg-zinc-900 border border-zinc-800" />
+          <span className="w-2.5 h-2.5 rounded-[3px] bg-zinc-900/80" />
           <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-950" />
           <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-700" />
           <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-500" />
@@ -154,8 +148,8 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
         </div>
       </div>
 
-      {/* 2. GitHub-Style 30-Day Contribution Grid with Liquid Fill */}
-      <div className="grid grid-cols-10 gap-1.5 max-w-md mx-auto">
+      {/* 2. Compact Borderless 30-Day Grid */}
+      <div className="grid grid-cols-10 gap-1.5">
         {days.map((date, idx) => {
           const isToday = isSameDay(date, new Date());
           const isSelected = selectedDate && isSameDay(date, selectedDate);
@@ -190,11 +184,11 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
             <div
               key={idx}
               onClick={() => setSelectedDate(isSelected ? null : date)}
-              className="flex flex-col items-center group relative cursor-pointer"
+              className="group relative cursor-pointer"
             >
               {/* Hover Tooltip */}
-              <div className="absolute -top-11 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center z-50 pointer-events-none">
-                <div className="bg-[#09090b] border border-zinc-800 text-zinc-100 text-[11px] px-2.5 py-1 rounded-md whitespace-nowrap font-mono">
+              <div className="absolute -top-10 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center z-50 pointer-events-none">
+                <div className="bg-[#0c0c0e] border border-zinc-800 text-zinc-100 text-[11px] px-2 py-1 rounded whitespace-nowrap font-mono">
                   <span className="text-zinc-300">{format(date, "MMM d")}</span>
                   <span className="text-zinc-600 mx-1.5">|</span>
                   <span className={isGoalMet ? "text-[#10b981]" : "text-zinc-200"}>
@@ -203,14 +197,14 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
                 </div>
               </div>
 
-              {/* Cell */}
+              {/* Compact Square Tile */}
               <div
-                className={`w-full aspect-square max-w-[36px] rounded-[4px] relative overflow-hidden flex items-center justify-center bg-zinc-900 transition-colors ${
-                  isSelected
-                    ? "ring-1 ring-[#10b981]"
-                    : isToday
-                    ? "ring-1 ring-zinc-100"
-                    : "border border-zinc-800/80 group-hover:border-zinc-700"
+                className={`w-full h-8 rounded-[4px] relative overflow-hidden flex items-center justify-center bg-zinc-900/80 transition-opacity group-hover:opacity-90 ${
+                  isToday
+                    ? "border border-[#10b981]"
+                    : isSelected
+                    ? "ring-1 ring-zinc-300"
+                    : ""
                 }`}
               >
                 <div
@@ -235,14 +229,13 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
         })}
       </div>
 
-      {/* 3. Git-Style Session Commit Log */}
-      <div className="pt-4 border-t border-zinc-800 space-y-2.5 font-mono">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-zinc-400">
-            <GitCommit className="w-3.5 h-3.5 text-[#10b981]" />
-            <span className="text-zinc-200">
+      {/* 3. Borderless Git Log Stream */}
+      <div className="space-y-2 font-mono text-xs">
+        <div className="flex items-center justify-between text-zinc-500">
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">
               git log --oneline{" "}
-              <span className="text-zinc-500">
+              <span className="text-zinc-600">
                 ({isViewingToday ? "today" : format(activeLogDate, "MMM d")})
               </span>
             </span>
@@ -260,27 +253,21 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
           <button
             type="button"
             onClick={handleCopyStandup}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-800 bg-[#09090b] hover:bg-zinc-900 text-[11px] text-zinc-300 hover:text-white transition-colors"
+            className={`transition-colors ${
+              copiedStandup
+                ? "text-[#10b981]"
+                : "text-zinc-500 hover:text-zinc-200"
+            }`}
           >
-            {copiedStandup ? (
-              <>
-                <Check className="w-3 h-3 text-[#10b981]" />
-                <span className="text-[#10b981]">Copied MD</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3 text-zinc-500" />
-                <span>Copy Standup MD</span>
-              </>
-            )}
+            {copiedStandup ? "Copied!" : "Copy Standup MD"}
           </button>
         </div>
 
         <div className="space-y-1">
           {activeDaySessions.length === 0 ? (
-            <div className="px-3 py-2.5 rounded border border-zinc-800/60 bg-[#09090b] text-[11px] text-zinc-500">
-              No commits logged {isViewingToday ? "today" : `on ${format(activeLogDate, "MMM d")}`}. Complete a session with <span className="text-zinc-300">[L]</span> to record a commit.
-            </div>
+            <p className="text-xs font-mono text-zinc-500">
+              No commits {isViewingToday ? "today" : `on ${format(activeLogDate, "MMM d")}`} — press [L] to log a block
+            </p>
           ) : (
             activeDaySessions.map((session) => {
               const hash = session.hash || deriveHash(session.id, session.taskTitle);
@@ -290,7 +277,7 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
               return (
                 <div
                   key={session.id}
-                  className="flex items-center justify-between gap-3 px-3 py-1.5 rounded border border-zinc-800/70 bg-[#09090b] text-xs hover:border-zinc-700/80 transition-colors"
+                  className="flex items-center justify-between gap-3 py-1 px-1.5 rounded hover:bg-zinc-900/40 transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="text-[#10b981] flex-shrink-0">{hash}</span>
@@ -298,13 +285,13 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
                     {tags.map((tag) => (
                       <span
                         key={tag}
-                        className="hidden sm:inline-block px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-400 flex-shrink-0"
+                        className="hidden sm:inline-block text-[11px] text-zinc-500 flex-shrink-0"
                       >
                         {tag}
                       </span>
                     ))}
                   </div>
-                  <span className="text-zinc-400 flex-shrink-0 text-[11px]">
+                  <span className="text-zinc-500 flex-shrink-0">
                     {formatCompactDuration(session.duration)}
                   </span>
                 </div>
@@ -313,7 +300,7 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </section>
   );
 };
 

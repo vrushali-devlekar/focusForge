@@ -121,7 +121,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       } catch {}
     }
     return [
-      { id: "1", title: "build webhook inspector #rust #tauri", completed: false, timeSpentSeconds: 0 },
+      { id: "1", title: "Complete videos", completed: false, timeSpentSeconds: 0 },
       { id: "2", title: "implement socket.io auth #backend", completed: false, timeSpentSeconds: 0 },
       { id: "3", title: "optimize render pipeline #perf", completed: false, timeSpentSeconds: 0 },
     ];
@@ -190,7 +190,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     }
   }, []);
 
-  // Restore wall-clock state & preferences on mount
   useEffect(() => {
     try {
       const dailyTotal = loadDailyTotal();
@@ -246,7 +245,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     }
   }, [loadDailyTotal, dailyGoalSeconds]);
 
-  // Sync wall-clock across tab visibility & storage events
   useEffect(() => {
     const syncFromStorage = () => {
       if (document.visibilityState === "visible" || document.hasFocus()) {
@@ -294,7 +292,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [loadDailyTotal]);
 
-  // Distraction Shield tab monitoring
   useEffect(() => {
     if (!isRunning || !isShieldActive) return;
     const handleVisibility = () => {
@@ -306,7 +303,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [isRunning, isShieldActive]);
 
-  // Smart Idle Detection (10 minutes)
   useEffect(() => {
     if (!isRunning) {
       if (idleCheckIntervalRef.current) clearInterval(idleCheckIntervalRef.current);
@@ -337,7 +333,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [isRunning, isIdlePromptOpen]);
 
-  // Complete and Log Session
   const handleCompleteAndLog = useCallback(() => {
     const now = Date.now();
     const segment =
@@ -361,7 +356,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       )
     );
 
-    // Record git-style session commit log
     try {
       const { cleanTitle, tags } = parseTaskTitleAndTags(activeTask.title);
       const existingHistory = JSON.parse(localStorage.getItem("focus_session_logs") || "[]");
@@ -417,7 +411,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     onToggleShieldDim,
   ]);
 
-  // Wall-clock tick
   useEffect(() => {
     const updateElapsed = () => {
       if (startTimeRef.current) {
@@ -445,7 +438,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [isRunning, accumulatedSeconds, timerMode, modeDuration, handleCompleteAndLog]);
 
-  // Live Browser Tab Title Sync
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (isRunning) {
@@ -459,7 +451,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [isRunning, displaySeconds]);
 
-  // Notify parent of active state
   useEffect(() => {
     onActiveSecondsChange?.(
       secondsElapsed,
@@ -593,341 +584,332 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const { cleanTitle, tags } = parseTaskTitleAndTags(activeTask.title);
 
   return (
-    <div className="w-full">
-      {/* Main Terminal & IDE Pane */}
-      <div className="relative rounded-lg bg-[#0c0c0e] border border-zinc-800 px-5 py-5 sm:px-7 sm:py-6">
-        {/* 1. Pane Header: Mode Tabs | Daily Target & Zen */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-800 font-mono text-xs">
-          <div className="flex items-center gap-4">
-            {[
-              { id: "freeflow", label: "Free Flow" },
-              { id: "target60", label: "60m" },
-              { id: "pomodoro", label: "25/5" },
-              { id: "flow50", label: "50/10" },
-            ].map((m) => {
-              const isActive = timerMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleModeChange(m.id as TimerMode)}
-                  className={`pb-1.5 -mb-[1px] border-b-2 transition-colors ${
-                    isActive
-                      ? "border-zinc-100 text-zinc-100 font-medium"
-                      : "border-transparent text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-3 text-xs">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsGoalDropdownOpen(!isGoalDropdownOpen)}
-                className="text-zinc-400 hover:text-zinc-200 transition-colors"
-                title="Calibrate daily target"
-              >
-                Today: <span className="text-zinc-100">{todayHoursFormatted}h</span> / {goalHours}h
-              </button>
-
-              {isGoalDropdownOpen && (
-                <div className="absolute right-0 top-7 w-40 bg-[#0c0c0e] border border-zinc-800 rounded-lg p-1.5 z-30 space-y-0.5">
-                  <span className="text-[10px] text-zinc-500 px-2 py-1 block uppercase">
-                    Target / Day
-                  </span>
-                  {[2, 3, 4, 5, 6].map((hrs) => (
-                    <button
-                      key={hrs}
-                      type="button"
-                      onClick={() => {
-                        onGoalChange?.(hrs * 3600);
-                        setIsGoalDropdownOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors ${
-                        dailyGoalSeconds === hrs * 3600
-                          ? "bg-zinc-900 text-zinc-100"
-                          : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
-                      }`}
-                    >
-                      <span>{hrs}h</span>
-                      {dailyGoalSeconds === hrs * 3600 && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <span className="text-zinc-800">|</span>
-
+    <section className="w-full">
+      {/* 1. Slim Single-Line Header Row */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-zinc-500 pb-6">
+        <div className="flex items-center gap-4">
+          {[
+            { id: "freeflow", label: "Free Flow" },
+            { id: "target60", label: "60m" },
+            { id: "pomodoro", label: "25/5" },
+            { id: "flow50", label: "50/10" },
+          ].map((m) => (
             <button
+              key={m.id}
               type="button"
-              onClick={() => setIsZenOpen(true)}
-              className="text-zinc-400 hover:text-zinc-100 transition-colors"
-              title="Fullscreen Zen Focus (Z)"
+              onClick={() => handleModeChange(m.id as TimerMode)}
+              className={`transition-colors ${
+                timerMode === m.id
+                  ? "text-zinc-100 font-medium"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
             >
-              [ Zen (Z) ]
+              {m.label}
             </button>
-          </div>
+          ))}
         </div>
 
-        {/* 2. Center Stage: Shell Prompt + Clock + Terminal Controls */}
-        <div className="flex flex-col items-center justify-center py-8 sm:py-10 space-y-7">
-          {/* CLI Shell Task Prompt */}
-          <div className="relative w-full max-w-xl flex flex-col items-center">
-            {!isEditingTaskInline ? (
-              <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs sm:text-sm">
-                <span className="text-[#10b981] font-bold select-none">&#10095;</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInlineTaskText(activeTask.title);
-                    setIsEditingTaskInline(true);
-                  }}
-                  className="text-zinc-100 hover:text-white transition-colors text-left"
-                  title="Click to edit task & #tags (T)"
-                >
-                  {cleanTitle}
-                </button>
+        <div className="flex items-center gap-2.5">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsGoalDropdownOpen(!isGoalDropdownOpen)}
+              className="hover:text-zinc-300 transition-colors"
+              title="Calibrate daily target"
+            >
+              <span className="text-zinc-300">{todayHoursFormatted}h</span> / {goalHours}h
+            </button>
 
-                {tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-400 font-mono"
+            {isGoalDropdownOpen && (
+              <div className="absolute right-0 top-6 w-32 bg-[#0c0c0e] border border-zinc-800 rounded-md p-1 z-30 space-y-0.5">
+                {[2, 3, 4, 5, 6].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => {
+                      onGoalChange?.(hrs * 3600);
+                      setIsGoalDropdownOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2 py-1 rounded text-xs transition-colors ${
+                      dailyGoalSeconds === hrs * 3600
+                        ? "bg-zinc-900 text-zinc-100"
+                        : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
+                    }`}
                   >
-                    {tag}
-                  </span>
+                    <span>{hrs}h</span>
+                    {dailyGoalSeconds === hrs * 3600 && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                    )}
+                  </button>
                 ))}
+              </div>
+            )}
+          </div>
 
+          <span className="text-zinc-700">&bull;</span>
+
+          <button
+            type="button"
+            onClick={() => setIsZenOpen(true)}
+            className="hover:text-zinc-200 transition-colors"
+            title="Fullscreen Zen Focus (Z)"
+          >
+            Zen [Z]
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Center Stage: Borderless Task Prompt + Compact Clock + Ghost Actions */}
+      <div className="flex flex-col items-center justify-center py-4 space-y-5">
+        {/* Borderless Task Line */}
+        <div className="relative w-full flex flex-col items-center">
+          {!isEditingTaskInline ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs sm:text-sm">
+              <span className="text-[#10b981] font-bold select-none">&#10095;</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineTaskText(activeTask.title);
+                  setIsEditingTaskInline(true);
+                }}
+                className="text-zinc-200 hover:text-white transition-colors"
+                title="Click to edit task & #tags (T)"
+              >
+                {cleanTitle}
+              </button>
+
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="text-[11px] text-zinc-500 font-mono"
+                >
+                  {tag}
+                </span>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setIsTaskQueueOpen(!isTaskQueueOpen)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors ml-1"
+                title="Open task queue"
+              >
+                {pendingCount} queued
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSaveInlineEdit}
+              className="w-full max-w-sm flex items-center gap-2 font-mono text-xs sm:text-sm"
+            >
+              <span className="text-[#10b981] font-bold">&#10095;</span>
+              <input
+                type="text"
+                value={inlineTaskText}
+                onChange={(e) => setInlineTaskText(e.target.value)}
+                onBlur={() => setIsEditingTaskInline(false)}
+                placeholder="build webhook inspector #rust #tauri"
+                className="flex-1 bg-transparent border-b border-zinc-800 py-0.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500"
+                autoFocus
+              />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setIsEditingTaskInline(false);
+                }}
+                className="text-zinc-500 hover:text-zinc-300"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+
+          {/* Task Queue Popover */}
+          {isTaskQueueOpen && (
+            <div className="absolute top-8 w-full max-w-sm bg-[#0c0c0e] border border-zinc-800 rounded-lg p-3 z-30 space-y-2 font-mono">
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1.5 border-b border-zinc-800/80">
+                <span>Task Queue</span>
                 <button
                   type="button"
-                  onClick={() => setIsTaskQueueOpen(!isTaskQueueOpen)}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900/60 border border-zinc-800 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
-                  title="Open task queue"
+                  onClick={() => setIsTaskQueueOpen(false)}
+                  className="hover:text-zinc-300"
                 >
-                  [{pendingCount} queued]
+                  esc
                 </button>
               </div>
-            ) : (
-              <form
-                onSubmit={handleSaveInlineEdit}
-                className="w-full max-w-md flex items-center gap-2 font-mono text-xs sm:text-sm"
-              >
-                <span className="text-[#10b981] font-bold">&#10095;</span>
-                <input
-                  type="text"
-                  value={inlineTaskText}
-                  onChange={(e) => setInlineTaskText(e.target.value)}
-                  onBlur={() => setIsEditingTaskInline(false)}
-                  placeholder="build webhook inspector #rust #tauri"
-                  className="flex-1 bg-transparent border-b border-zinc-700 py-0.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[#10b981]"
-                  autoFocus
-                />
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setIsEditingTaskInline(false);
-                  }}
-                  className="text-zinc-500 hover:text-zinc-300"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            )}
 
-            {/* Task Queue Popover */}
-            {isTaskQueueOpen && (
-              <div className="absolute top-9 w-full max-w-md bg-[#0c0c0e] border border-zinc-800 rounded-lg p-3 z-30 space-y-2 font-mono">
-                <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1.5 border-b border-zinc-800">
-                  <span>TASK_QUEUE</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsTaskQueueOpen(false)}
-                    className="hover:text-zinc-300"
-                  >
-                    [esc]
-                  </button>
-                </div>
+              <div className="max-h-44 overflow-y-auto space-y-1">
+                {tasks.map((task) => {
+                  const parsed = parseTaskTitleAndTags(task.title);
+                  return (
+                    <div
+                      key={task.id}
+                      className={`flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors ${
+                        task.id === activeTask.id
+                          ? "bg-zinc-900 text-zinc-100"
+                          : "text-zinc-400 hover:bg-zinc-900/50"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleCheckOffTask(task.id)}
+                        className="mr-2 text-zinc-600 hover:text-[#10b981] transition-colors flex-shrink-0"
+                        title="Complete task & commit session"
+                      >
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            task.completed ? "text-[#10b981]" : ""
+                          }`}
+                        />
+                      </button>
 
-                <div className="max-h-48 overflow-y-auto space-y-1">
-                  {tasks.map((task) => {
-                    const parsed = parseTaskTitleAndTags(task.title);
-                    return (
-                      <div
-                        key={task.id}
-                        className={`flex items-center justify-between px-2 py-1.5 rounded text-xs transition-colors ${
-                          task.id === activeTask.id
-                            ? "bg-zinc-900 text-zinc-100"
-                            : "text-zinc-400 hover:bg-zinc-900/50"
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTaskId(task.id);
+                          setIsTaskQueueOpen(false);
+                        }}
+                        className={`flex-1 text-left truncate flex items-center gap-1.5 ${
+                          task.completed ? "line-through text-zinc-600" : ""
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleCheckOffTask(task.id)}
-                          className="mr-2 text-zinc-600 hover:text-[#10b981] transition-colors flex-shrink-0"
-                          title="Complete task & commit session"
-                        >
-                          <CheckCircle2
-                            className={`w-3.5 h-3.5 ${
-                              task.completed ? "text-[#10b981]" : ""
-                            }`}
-                          />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTaskId(task.id);
-                            setIsTaskQueueOpen(false);
-                          }}
-                          className={`flex-1 text-left truncate flex items-center gap-1.5 ${
-                            task.completed ? "line-through text-zinc-600" : ""
-                          }`}
-                        >
-                          <span className="truncate">{parsed.cleanTitle}</span>
-                          {parsed.tags.map((t) => (
-                            <span
-                              key={t}
-                              className="text-[10px] text-zinc-500 bg-zinc-950 border border-zinc-800 px-1 rounded flex-shrink-0"
-                            >
-                              {t}
-                            </span>
-                          ))}
-                        </button>
-
-                        {task.timeSpentSeconds > 0 && (
-                          <span className="text-[10px] text-zinc-500 ml-2 flex-shrink-0">
-                            {Math.round(task.timeSpentSeconds / 60)}m
+                        <span className="truncate">{parsed.cleanTitle}</span>
+                        {parsed.tags.map((t) => (
+                          <span
+                            key={t}
+                            className="text-[10px] text-zinc-500 flex-shrink-0"
+                          >
+                            {t}
                           </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                        ))}
+                      </button>
 
-                <form
-                  onSubmit={handleAddTask}
-                  className="flex items-center gap-1.5 pt-1.5 border-t border-zinc-800"
-                >
-                  <ChevronRight className="w-3.5 h-3.5 text-[#10b981]" />
-                  <input
-                    type="text"
-                    placeholder="add task #tag..."
-                    value={newTaskInput}
-                    onChange={(e) => setNewTaskInput(e.target.value)}
-                    className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800"
-                    title="Add Task"
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </form>
+                      {task.timeSpentSeconds > 0 && (
+                        <span className="text-[10px] text-zinc-500 ml-2 flex-shrink-0">
+                          {Math.round(task.timeSpentSeconds / 60)}m
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
+
+              <form
+                onSubmit={handleAddTask}
+                className="flex items-center gap-1.5 pt-1.5 border-t border-zinc-800/80"
+              >
+                <ChevronRight className="w-3.5 h-3.5 text-[#10b981]" />
+                <input
+                  type="text"
+                  placeholder="add task #tag..."
+                  value={newTaskInput}
+                  onChange={(e) => setNewTaskInput(e.target.value)}
+                  className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+                  title="Add Task"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+
+        {/* Crisp Compact Clock Readout */}
+        <div className="flex items-center justify-center gap-2 sm:gap-3 select-none">
+          <span className="font-righteous text-5xl sm:text-6xl text-zinc-100 tracking-tight tabular-nums leading-none">
+            {hours}
+          </span>
+
+          <span
+            className={`font-mono text-3xl sm:text-4xl leading-none pb-1 transition-colors duration-300 ${
+              isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
+            }`}
+          >
+            :
+          </span>
+
+          <span className="font-righteous text-5xl sm:text-6xl text-zinc-100 tracking-tight tabular-nums leading-none">
+            {minutes}
+          </span>
+
+          <span
+            className={`font-mono text-3xl sm:text-4xl leading-none pb-1 transition-colors duration-300 ${
+              isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
+            }`}
+          >
+            :
+          </span>
+
+          <span
+            className={`font-righteous text-5xl sm:text-6xl tracking-tight tabular-nums leading-none transition-colors duration-200 ${
+              isRunning ? "text-[#10b981]" : "text-zinc-100"
+            }`}
+          >
+            {seconds}
+          </span>
+        </div>
+
+        {/* Borderless Ghost Action Row */}
+        <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs pt-1">
+          <button
+            type="button"
+            onClick={toggleStartPause}
+            className="bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold px-4 py-1.5 rounded-md flex items-center gap-1.5 transition active:scale-[0.98]"
+            title="Start / Pause (Space)"
+          >
+            {isRunning ? (
+              <>
+                <Pause className="w-3 h-3 fill-current" />
+                <span>Pause</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-3 h-3 fill-current" />
+                <span>{secondsElapsed > 0 ? "Resume" : "Start"}</span>
+              </>
             )}
-          </div>
+          </button>
 
-          {/* Bold Tabular Clock Readout */}
-          <div className="flex items-center justify-center gap-2 sm:gap-4 select-none">
-            <span className="font-righteous text-6xl sm:text-7xl md:text-8xl text-zinc-100 tracking-tight tabular-nums leading-none">
-              {hours}
-            </span>
+          <button
+            type="button"
+            onClick={handleCompleteAndLog}
+            disabled={secondsElapsed === 0}
+            className={`px-2.5 py-1.5 rounded-md transition-colors ${
+              secondsElapsed > 0
+                ? "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 cursor-pointer"
+                : "text-zinc-600 cursor-not-allowed"
+            }`}
+            title="Complete & Log Session (L)"
+          >
+            Log [L]
+          </button>
 
-            <span
-              className={`font-mono text-4xl sm:text-5xl md:text-6xl leading-none pb-2 transition-colors duration-300 ${
-                isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
-              }`}
-            >
-              :
-            </span>
+          <button
+            type="button"
+            onClick={handleReset}
+            className="text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 px-2.5 py-1.5 rounded-md transition-colors"
+            title="Reset Timer (R)"
+          >
+            Reset [R]
+          </button>
 
-            <span className="font-righteous text-6xl sm:text-7xl md:text-8xl text-zinc-100 tracking-tight tabular-nums leading-none">
-              {minutes}
-            </span>
-
-            <span
-              className={`font-mono text-4xl sm:text-5xl md:text-6xl leading-none pb-2 transition-colors duration-300 ${
-                isRunning ? "text-[#10b981] animate-pulse" : "text-zinc-700"
-              }`}
-            >
-              :
-            </span>
-
-            <span
-              className={`font-righteous text-6xl sm:text-7xl md:text-8xl tracking-tight tabular-nums leading-none transition-colors duration-200 ${
-                isRunning ? "text-[#10b981]" : "text-zinc-100"
-              }`}
-            >
-              {seconds}
-            </span>
-          </div>
-
-          {/* Terminal-Style Button Group */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 font-mono text-xs">
-            <button
-              type="button"
-              onClick={toggleStartPause}
-              className="bg-zinc-100 hover:bg-white text-zinc-950 font-mono font-semibold rounded-md px-4 py-2 flex items-center gap-2 transition active:scale-[0.98]"
-              title="Start / Pause (Space)"
-            >
-              {isRunning ? (
-                <>
-                  <Pause className="w-3.5 h-3.5 fill-current" />
-                  <span>Pause</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>{secondsElapsed > 0 ? "Resume" : "Start"}</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCompleteAndLog}
-              disabled={secondsElapsed === 0}
-              className={`px-3 py-2 rounded-md border border-zinc-800 bg-[#09090b] transition-colors ${
-                secondsElapsed > 0
-                  ? "text-zinc-200 hover:bg-zinc-900 hover:border-zinc-700 cursor-pointer"
-                  : "text-zinc-600 cursor-not-allowed"
-              }`}
-              title="Complete & Log Session (L)"
-            >
-              Log (L)
-            </button>
-
-            <button
-              type="button"
-              onClick={handleReset}
-              className="px-3 py-2 rounded-md border border-zinc-800 bg-[#09090b] text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 hover:border-zinc-700 transition-colors"
-              title="Reset Timer (R)"
-            >
-              Reset (R)
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleShield}
-              className={`px-3 py-2 rounded-md border bg-[#09090b] transition-colors ${
-                isShieldActive
-                  ? "border-[#10b981]/50 text-[#10b981] hover:bg-zinc-900"
-                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
-              }`}
-              title="Toggle Distraction Shield (D)"
-            >
-              Shield: {isShieldActive ? "ON" : "OFF"}
-              {distractionsBlocked > 0 ? ` (${distractionsBlocked})` : ""}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleToggleShield}
+            className={`px-2.5 py-1.5 rounded-md hover:bg-zinc-900 transition-colors ${
+              isShieldActive
+                ? "text-[#10b981]"
+                : "text-zinc-500 hover:text-zinc-200"
+            }`}
+            title="Toggle Distraction Shield (D)"
+          >
+            Shield: {isShieldActive ? "ON" : "OFF"}
+            {distractionsBlocked > 0 ? ` (${distractionsBlocked})` : ""}
+          </button>
         </div>
       </div>
 
@@ -935,13 +917,13 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       {isIdlePromptOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm font-mono">
           <div className="w-full max-w-sm bg-[#0c0c0e] border border-zinc-800 rounded-lg p-6 text-center space-y-4">
-            <Clock className="w-6 h-6 text-[#10b981] mx-auto" />
+            <Clock className="w-5 h-5 text-[#10b981] mx-auto" />
             <div className="space-y-1">
               <h4 className="text-xs font-semibold text-zinc-100">
-                IDLE_DETECTED: &gt;10m inactivity
+                Still focusing, or did you step away?
               </h4>
               <p className="text-[11px] text-zinc-400">
-                Still focusing, or did you step away?
+                No activity detected for 10+ minutes.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">
@@ -951,7 +933,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
                   lastActivityRef.current = Date.now();
                   setIsIdlePromptOpen(false);
                 }}
-                className="flex-1 px-3 py-2 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 transition"
+                className="flex-1 px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-200 transition"
               >
                 Keep Time
               </button>
@@ -963,7 +945,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
                   lastActivityRef.current = Date.now();
                   setIsIdlePromptOpen(false);
                 }}
-                className="flex-1 px-3 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
+                className="flex-1 px-3 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
               >
                 Trim 10m
               </button>
@@ -985,7 +967,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         isRunning={isRunning}
         onToggleTimer={toggleStartPause}
       />
-    </div>
+    </section>
   );
 };
 

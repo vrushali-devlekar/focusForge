@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import { signIn } from "next-auth/react";
+import { motion } from "framer-motion";
+import { Loader2 } from "lucide-react";
 import { FlameIcon } from "@/components/FlameIcon";
-import { Flame, Clock, Shield } from "lucide-react";
 import { ThemeProvider } from "@/context/ThemeContext";
 
 function LoginContent() {
@@ -20,53 +21,80 @@ function LoginContent() {
   };
 
   return (
-    <main className="min-h-screen bg-[#090a0d] text-white flex flex-col justify-between px-4 py-8 sm:py-10 relative overflow-hidden select-none">
-      {/* Background Subtle Radial Spotlight Gradient & Light Dot Grid */}
-      <div
-        className="absolute inset-0 pointer-events-none z-0"
-        style={{
-          backgroundImage: `
-            radial-gradient(circle at 50% 15%, rgba(66, 228, 37, 0.07), transparent 60%),
-            radial-gradient(circle at 50% 70%, rgba(255, 255, 255, 0.02), transparent 70%),
-            radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px)
-          `,
-          backgroundSize: "100% 100%, 100% 100%, 24px 24px",
-        }}
-      />
+    <main className="min-h-screen grid lg:grid-cols-12 bg-[#09090b] text-zinc-100 font-mono select-none">
+      {/* 1. Left Column (60% / 7 cols — Visual Panel) */}
+      <section className="hidden lg:flex lg:col-span-7 relative flex-col justify-between p-10 xl:p-14 overflow-hidden bg-[#09090b]">
+        {/* Atmospheric Coding / Workspace Photography */}
+        <img
+          src="https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=1800&q=80"
+          alt="Dark coding workspace"
+          className="absolute inset-0 w-full h-full object-cover opacity-50 grayscale contrast-110 pointer-events-none"
+        />
 
-      {/* Top Header Logo */}
-      <header className="relative z-10 max-w-5xl w-full mx-auto flex items-center justify-between">
-        <div className="flex items-center gap-2.5 group">
-          <FlameIcon size="sm" containerVariant="navbar" />
-          <span className="font-bold text-base sm:text-lg tracking-tight text-white">
+        {/* Light Obsidian Vignette Gradients (blends edges cleanly into #09090b) */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#09090b] via-[#09090b]/25 to-[#09090b]/45 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#09090b]/30 via-transparent to-[#09090b] pointer-events-none" />
+
+        {/* Top-Left Brand Mark (no background, no border) */}
+        <div className="relative z-10 flex items-center gap-2.5">
+          <FlameIcon size="sm" containerVariant="none" />
+          <span className="font-semibold text-base tracking-tight text-zinc-100">
             FocusForge
           </span>
         </div>
-      </header>
 
-      {/* Main Login Card */}
-      <div className="relative z-10 max-w-md w-full mx-auto my-auto py-8">
-        <div className="rounded-[28px] bg-[#111317]/90 border border-white/[0.08] shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl p-7 sm:p-10 text-center relative overflow-hidden">
-          {/* Top Icon Emblem with Radial Heat Glow */}
-          <FlameIcon size="lg" containerVariant="card" />
+        {/* Bottom-Left Editorial Copy */}
+        <div className="relative z-10 max-w-xl space-y-3">
+          <h2 className="text-3xl xl:text-4xl font-bold tracking-tight text-white leading-[1.15]">
+            Engineered for uninterrupted deep work.
+          </h2>
+          <p className="text-sm text-zinc-400 leading-relaxed max-w-md">
+            Wall-clock accurate session tracking, GitHub-style consistency heatmaps, and zero-distraction soundscapes built for high-output engineering.
+          </p>
+        </div>
+      </section>
+
+      {/* 2. Right Column (40% / 5 cols — Clean Login Pane) */}
+      <section className="lg:col-span-5 bg-[#09090b] flex flex-col justify-between p-6 sm:p-10 min-h-screen">
+        {/* Mobile-only Brand Header */}
+        <div className="flex lg:hidden items-center gap-2">
+          <FlameIcon size="sm" containerVariant="none" />
+          <span className="font-semibold text-sm tracking-tight text-zinc-100">
+            FocusForge
+          </span>
+        </div>
+        <div className="hidden lg:block" />
+
+        {/* Centered Borderless Form Container */}
+        <div className="w-full max-w-[360px] mx-auto my-auto py-10">
+          {/* Animated Emerald Flame Emblem (no bg, no border) */}
+          <div className="mb-6 inline-flex items-center justify-center">
+            <FlameIcon size="lg" containerVariant="none" />
+          </div>
 
           {/* Heading & Subtitle */}
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mb-2.5">
+          <h1 className="text-2xl font-bold text-white tracking-tight mb-2">
             Enter FocusForge
           </h1>
-          <p className="text-zinc-400 text-xs sm:text-sm leading-relaxed mb-8 max-w-sm mx-auto font-sans">
-            A high-focus deep work workspace, streak engine, and ambient soundscapes companion.
+          <p className="text-sm text-zinc-400 leading-relaxed mb-8">
+            Sign in to sync your deep work sessions, streak history, and workspace preferences.
           </p>
 
-          {/* "Continue with Google" Button */}
-          <button
+          {/* Crisp Rectangular Google Button with Tactile Click Animation */}
+          <motion.button
             type="button"
             onClick={handleGoogleSignIn}
             disabled={isLoading}
-            className="w-full flex items-center justify-center gap-3 py-3.5 px-6 rounded-full bg-white text-zinc-950 font-semibold text-sm transition-all duration-200 shadow-lg hover:scale-[1.01] active:scale-[0.99] hover:bg-zinc-100 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.96 }}
+            transition={{ type: "spring", stiffness: 500, damping: 26 }}
+            className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             {isLoading ? (
-              <span className="text-xs font-mono">Connecting...</span>
+              <span className="flex items-center gap-2 text-xs font-mono">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Connecting...</span>
+              </span>
             ) : (
               <>
                 <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24">
@@ -90,44 +118,14 @@ function LoginContent() {
                 <span>Continue with Google</span>
               </>
             )}
-          </button>
-
-          {/* 3 Bottom Feature Micro-Cards */}
-          <div className="mt-8 pt-6 border-t border-white/[0.08] grid grid-cols-3 gap-2.5 text-center">
-            {/* Micro Card 1: Zero-Drift */}
-            <div className="rounded-xl bg-zinc-900/60 border border-white/[0.06] p-2.5 flex flex-col items-center gap-1 transition-colors hover:border-white/10">
-              <div className="w-6 h-6 rounded-lg bg-zinc-800/80 flex items-center justify-center text-zinc-300">
-                <Clock className="w-3.5 h-3.5 text-[#42e425]" />
-              </div>
-              <span className="text-xs font-medium text-zinc-200 leading-tight">Zero-Drift</span>
-              <span className="text-[10px] text-zinc-500 font-mono">Stopwatch</span>
-            </div>
-
-            {/* Micro Card 2: Daily Streaks */}
-            <div className="rounded-xl bg-zinc-900/60 border border-white/[0.06] p-2.5 flex flex-col items-center gap-1 transition-colors hover:border-white/10">
-              <div className="w-6 h-6 rounded-lg bg-zinc-800/80 flex items-center justify-center text-zinc-300">
-                <Flame className="w-3.5 h-3.5 text-[#42e425]" />
-              </div>
-              <span className="text-xs font-medium text-zinc-200 leading-tight">Streaks</span>
-              <span className="text-[10px] text-zinc-500 font-mono">30d Grid</span>
-            </div>
-
-            {/* Micro Card 3: Deep Flow */}
-            <div className="rounded-xl bg-zinc-900/60 border border-white/[0.06] p-2.5 flex flex-col items-center gap-1 transition-colors hover:border-white/10">
-              <div className="w-6 h-6 rounded-lg bg-zinc-800/80 flex items-center justify-center text-zinc-300">
-                <Shield className="w-3.5 h-3.5 text-[#42e425]" />
-              </div>
-              <span className="text-xs font-medium text-zinc-200 leading-tight">Shield</span>
-              <span className="text-[10px] text-zinc-500 font-mono">Zen Mode</span>
-            </div>
-          </div>
+          </motion.button>
         </div>
-      </div>
 
-      {/* Footer */}
-      <footer className="relative z-10 max-w-md w-full mx-auto text-center text-xs font-mono text-zinc-500">
-        <p>FocusForge &bull; Dedicated to the craft of uninterrupted flow</p>
-      </footer>
+        {/* Clean Monospace Footer */}
+        <footer className="text-center font-mono text-[11px] text-zinc-500">
+          FocusForge &bull; Dedicated to uninterrupted flow
+        </footer>
+      </section>
     </main>
   );
 }

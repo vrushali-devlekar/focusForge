@@ -80,19 +80,19 @@ export const FlameIcon: React.FC<FlameIconProps> = ({
     </svg>
   );
 
-  // Navbar compact circular container
+  // Navbar compact container (no background, no border)
   if (containerVariant === "navbar") {
     return (
-      <div className="w-7 h-7 rounded-full bg-zinc-950 border border-zinc-800 flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform">
+      <div className="w-7 h-7 flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform">
         {vectorFlameSvg}
       </div>
     );
   }
 
-  // Card rounded container: clean dark card with zero muddy blur
+  // Card container (no background, no border)
   if (containerVariant === "card") {
     return (
-      <div className="rounded-2xl bg-[#16181c] border border-white/10 p-3.5 inline-flex items-center justify-center mb-6">
+      <div className="inline-flex items-center justify-center mb-6">
         {vectorFlameSvg}
       </div>
     );
