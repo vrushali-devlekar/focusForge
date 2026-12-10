@@ -30,7 +30,8 @@ interface FocusTimerProps {
     isRunning: boolean,
     todayTotal: number,
     mode: TimerMode,
-    streakDays: number
+    streakDays: number,
+    flowScore: number
   ) => void;
   dailyGoalSeconds?: number;
   onGoalChange?: (seconds: number) => void;
@@ -86,6 +87,8 @@ function generateShortHash(seed: string): string {
 }
 
 const DEFAULT_PAGE_TITLE = "FocusForge | Deep Work & Flow State Forge";
+const RUNNING_FAVICON_DATA_URI =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%2309090b' stroke='%2310b981' stroke-width='2'/%3E%3Ccircle cx='12' cy='12' r='4.5' fill='%2310b981'/%3E%3C/svg%3E";
 
 export const FocusTimer: React.FC<FocusTimerProps> = ({
   onSessionLogged,
@@ -134,8 +137,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
   const [todayFocusSeconds, setTodayFocusSeconds] = useState<number>(0);
   const [streakDays, setStreakDays] = useState<number>(1);
-  const [isShieldActive, setIsShieldActive] = useState<boolean>(false);
+  const [isShieldActive, setIsShieldActive] = useState<boolean>(true);
   const [distractionsBlocked, setDistractionsBlocked] = useState<number>(0);
+  const [awaySeconds, setAwaySeconds] = useState<number>(0);
   const [isZenOpen, setIsZenOpen] = useState<boolean>(false);
   const [milestoneFired, setMilestoneFired] = useState<boolean>(false);
   const [showMilestoneBanner, setShowMilestoneBanner] = useState<boolean>(false);
@@ -144,6 +148,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const [isIdlePromptOpen, setIsIdlePromptOpen] = useState<boolean>(false);
   const lastActivityRef = useRef<number>(Date.now());
   const idleCheckIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const hiddenAtRef = useRef<number | null>(null);
 
   const startTimeRef = useRef<number | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -292,13 +297,24 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [loadDailyTotal]);
 
+  // Shield: track tab visibility & away seconds for real Flow Integrity Score
   useEffect(() => {
-    if (!isRunning || !isShieldActive) return;
+    if (!isRunning || !isShieldActive) {
+      hiddenAtRef.current = null;
+      return;
+    }
+
     const handleVisibility = () => {
       if (document.hidden) {
+        hiddenAtRef.current = Date.now();
         setDistractionsBlocked((prev) => prev + 1);
+      } else if (hiddenAtRef.current !== null) {
+        const delta = Math.max(0, Math.round((Date.now() - hiddenAtRef.current) / 1000));
+        setAwaySeconds((prev) => prev + delta);
+        hiddenAtRef.current = null;
       }
     };
+
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [isRunning, isShieldActive]);
@@ -363,6 +379,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       existingHistory.unshift({
         id: entryId,
         hash: generateShortHash(`${entryId}-${cleanTitle}`),
+        timestamp: now,
         date: getLocalDateString(),
         taskTitle: cleanTitle,
         rawTitle: activeTask.title,
@@ -438,18 +455,48 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [isRunning, accumulatedSeconds, timerMode, modeDuration, handleCompleteAndLog]);
 
+  // Live Browser Tab Title & Favicon Sync
   useEffect(() => {
     if (typeof document === "undefined") return;
+    const iconLink = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
+
     if (isRunning) {
       const { hours, minutes, seconds } = formatThreeColumns(displaySeconds);
-      document.title = `[${hours}:${minutes}:${seconds}] FocusForge`;
+      document.title = `[${hours}:${minutes}:${seconds}] focusforge`;
+      if (iconLink) {
+        iconLink.href = RUNNING_FAVICON_DATA_URI;
+      }
     } else {
       document.title = DEFAULT_PAGE_TITLE;
+      if (iconLink) {
+        iconLink.href = "/icon.svg";
+      }
     }
+
     return () => {
       document.title = DEFAULT_PAGE_TITLE;
+      if (iconLink) {
+        iconLink.href = "/icon.svg";
+      }
     };
   }, [isRunning, displaySeconds]);
+
+  // Compute Flow Integrity Score (0 - 100%)
+  const totalFocusPool = Math.max(60, todayFocusSeconds + secondsElapsed);
+  const flowScore =
+    distractionsBlocked === 0
+      ? 100
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              100 -
+                distractionsBlocked * 3 -
+                (awaySeconds / totalFocusPool) * 40
+            )
+          )
+        );
 
   useEffect(() => {
     onActiveSecondsChange?.(
@@ -457,9 +504,18 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       isRunning,
       todayFocusSeconds,
       timerMode,
-      streakDays
+      streakDays,
+      flowScore
     );
-  }, [secondsElapsed, isRunning, todayFocusSeconds, timerMode, streakDays, onActiveSecondsChange]);
+  }, [
+    secondsElapsed,
+    isRunning,
+    todayFocusSeconds,
+    timerMode,
+    streakDays,
+    flowScore,
+    onActiveSecondsChange,
+  ]);
 
   const toggleStartPause = useCallback(() => {
     const now = Date.now();
@@ -504,11 +560,57 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     });
   }, [isRunning, onToggleShieldDim]);
 
-  const handleModeChange = (mode: TimerMode) => {
-    setTimerMode(mode);
-    localStorage.setItem("focus_timer_mode", mode);
-    handleReset();
-  };
+  const handleModeChange = useCallback(
+    (mode: TimerMode) => {
+      setTimerMode(mode);
+      localStorage.setItem("focus_timer_mode", mode);
+      handleReset();
+    },
+    [handleReset]
+  );
+
+  // Listen for CLI commands from Dev Command Terminal
+  useEffect(() => {
+    const onCmdStartTask = (e: Event) => {
+      const custom = e as CustomEvent<{ title?: string }>;
+      const rawTitle = custom.detail?.title?.trim();
+      if (!rawTitle) return;
+
+      const newTask: TaskItem = {
+        id: String(Date.now()),
+        title: rawTitle,
+        completed: false,
+        timeSpentSeconds: 0,
+      };
+      setTasks((prev) => [newTask, ...prev]);
+      setActiveTaskId(newTask.id);
+      setIsEditingTaskInline(false);
+
+      if (!isRunning) {
+        const now = Date.now();
+        startTimeRef.current = now;
+        localStorage.setItem("focus_active_start", String(now));
+        localStorage.setItem("focus_active_accumulated", String(accumulatedSeconds));
+        setIsRunning(true);
+        lastActivityRef.current = now;
+        if (isShieldActive) onToggleShieldDim?.(true);
+      }
+    };
+
+    const onCmdSetMode = (e: Event) => {
+      const custom = e as CustomEvent<{ mode?: TimerMode }>;
+      if (custom.detail?.mode) {
+        handleModeChange(custom.detail.mode);
+      }
+    };
+
+    window.addEventListener("focus_cmd_start_task", onCmdStartTask);
+    window.addEventListener("focus_cmd_set_mode", onCmdSetMode);
+    return () => {
+      window.removeEventListener("focus_cmd_start_task", onCmdStartTask);
+      window.removeEventListener("focus_cmd_set_mode", onCmdSetMode);
+    };
+  }, [isRunning, accumulatedSeconds, isShieldActive, onToggleShieldDim, handleModeChange]);
 
   const handleCheckOffTask = (taskId: string) => {
     handleCompleteAndLog();
@@ -659,9 +761,8 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         </div>
       </div>
 
-      {/* 2. Center Stage: Borderless Task Prompt + Compact Clock + Ghost Actions */}
+      {/* 2. Center Stage */}
       <div className="flex flex-col items-center justify-center py-4 space-y-5">
-        {/* Borderless Task Line */}
         <div className="relative w-full flex flex-col items-center">
           {!isEditingTaskInline ? (
             <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs sm:text-sm">
@@ -679,10 +780,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
               </button>
 
               {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="text-[11px] text-zinc-500 font-mono"
-                >
+                <span key={tag} className="text-[11px] text-zinc-500 font-mono">
                   {tag}
                 </span>
               ))}
@@ -724,7 +822,6 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
             </form>
           )}
 
-          {/* Task Queue Popover */}
           {isTaskQueueOpen && (
             <div className="absolute top-8 w-full max-w-sm bg-[#0c0c0e] border border-zinc-800 rounded-lg p-3 z-30 space-y-2 font-mono">
               <div className="flex items-center justify-between text-[11px] text-zinc-500 pb-1.5 border-b border-zinc-800/80">
@@ -818,7 +915,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
           )}
         </div>
 
-        {/* Crisp Compact Clock Readout */}
+        {/* Clock Readout */}
         <div className="flex items-center justify-center gap-2 sm:gap-3 select-none">
           <span className="font-righteous text-5xl sm:text-6xl text-zinc-100 tracking-tight tabular-nums leading-none">
             {hours}
@@ -853,7 +950,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
           </span>
         </div>
 
-        {/* Borderless Ghost Action Row */}
+        {/* Ghost Action Row */}
         <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs pt-1">
           <button
             type="button"

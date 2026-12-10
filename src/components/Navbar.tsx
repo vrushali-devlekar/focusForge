@@ -34,6 +34,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { data: session } = useSession();
 
   const user = propUser !== undefined ? propUser : session?.user;
+  const userImage = user?.image || session?.user?.image || null;
+
+  useEffect(() => {
+    setImageError(false);
+  }, [userImage]);
 
   const userInitial = user?.name
     ? user.name.trim()[0].toUpperCase()
@@ -192,10 +197,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="flex items-center justify-center w-6 h-6 rounded-full ring-1 ring-zinc-800 hover:ring-zinc-600 transition-all overflow-hidden"
                 title={`@${usernameHandle}`}
               >
-                {!imageError && user.image ? (
+                {!imageError && userImage ? (
                   <img
-                    src={user.image}
+                    src={userImage}
                     alt={user.name || "User"}
+                    referrerPolicy="no-referrer"
                     onError={() => setImageError(true)}
                     className="w-6 h-6 rounded-full object-cover"
                   />

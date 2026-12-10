@@ -21,10 +21,11 @@ export interface AudioDockProps {
   className?: string;
   isOpenExternal?: boolean;
   onToggleExternal?: (open: boolean) => void;
+  onOpenCommandPalette?: () => void;
   timerMode?: TimerMode;
   todaySeconds?: number;
   dailyGoalSeconds?: number;
-  streakDays?: number;
+  flowScore?: number;
 }
 
 interface StationPreset {
@@ -37,7 +38,7 @@ interface StationPreset {
   externalUrl?: string;
 }
 
-const STATIONS: StationPreset[] = [
+const DEFAULT_STATIONS: StationPreset[] = [
   {
     id: "brown-noise",
     name: "Deep Brown Noise",
@@ -94,15 +95,75 @@ const MODE_LABELS: Record<TimerMode, string> = {
   flow50: "FLOW_50_10",
 };
 
+function parsePlayUrl(input: string): StationPreset | null {
+  const raw = input.trim();
+  const lower = raw.toLowerCase();
+
+  if (lower.includes("open.spotify.com/")) {
+    let embed = raw.includes("/embed/")
+      ? raw
+      : raw.replace("open.spotify.com/", "open.spotify.com/embed/");
+    if (!embed.includes("utm_source=")) {
+      embed += (embed.includes("?") ? "&" : "?") + "utm_source=generator&theme=0";
+    }
+    return {
+      id: "custom-stream",
+      name: "Custom Spotify",
+      category: "spotify",
+      tag: "Spotify",
+      embedUrl: embed,
+      externalUrl: raw,
+    };
+  }
+
+  if (lower.startsWith("spotify:")) {
+    const parts = raw.split(":");
+    if (parts.length >= 3) {
+      return {
+        id: "custom-stream",
+        name: "Custom Spotify",
+        category: "spotify",
+        tag: "Spotify",
+        embedUrl: `https://open.spotify.com/embed/${parts[1]}/${parts[2]}?utm_source=generator&theme=0`,
+        externalUrl: raw,
+      };
+    }
+  }
+
+  if (lower.includes("youtube.com") || lower.includes("youtu.be")) {
+    let videoId = "";
+    if (raw.includes("v=")) {
+      videoId = raw.split("v=")[1].split("&")[0];
+    } else if (raw.includes("youtu.be/")) {
+      videoId = raw.split("youtu.be/")[1].split("?")[0];
+    } else if (raw.includes("/embed/")) {
+      videoId = raw.split("/embed/")[1].split("?")[0];
+    }
+    if (videoId) {
+      return {
+        id: "custom-stream",
+        name: "Custom YouTube",
+        category: "youtube",
+        tag: "YouTube",
+        embedUrl: `https://www.youtube.com/embed/${videoId}`,
+        externalUrl: raw,
+      };
+    }
+  }
+
+  return null;
+}
+
 export const AudioDock: React.FC<AudioDockProps> = ({
   isTimerRunning = false,
   onAudioSyncChange,
   isOpenExternal,
   onToggleExternal,
+  onOpenCommandPalette,
   timerMode = "freeflow",
   todaySeconds = 0,
   dailyGoalSeconds = 10800,
-  streakDays = 1,
+  flowScore = 100,
 }) => {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isOpen = isOpenExternal !== undefined ? isOpenExternal : internalIsOpen;
@@ -111,30 +172,37 @@ export const AudioDock: React.FC<AudioDockProps> = ({
     onToggleExternal?.(val);
   };
 
+  const [stations, setStations] = useState<StationPreset[]>(DEFAULT_STATIONS);
   const [activeStationId, setActiveStationId] = useState<string>("brown-noise");
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(0.5);
   const [autoSync, setAutoSync] = useState<boolean>(true);
 
   const activeStation =
-    STATIONS.find((s) => s.id === activeStationId) || STATIONS[0];
+    stations.find((s) => s.id === activeStationId) || stations[0];
   const prevRunningRef = useRef<boolean>(isTimerRunning);
 
   useEffect(() => {
     if (autoSync) {
       if (isTimerRunning && !prevRunningRef.current) {
-        startPlayback();
+        setIsPlaying(true);
+        if (activeStation.category === "ambient" && activeStation.noiseType) {
+          soundSynthesizer.startAmbientNoise(activeStation.noiseType, volume);
+        }
       } else if (!isTimerRunning && prevRunningRef.current) {
-        stopPlayback();
+        setIsPlaying(false);
+        soundSynthesizer.stopAmbientNoise();
       }
     }
     prevRunningRef.current = isTimerRunning;
-  }, [isTimerRunning, autoSync]);
+  }, [isTimerRunning, autoSync, activeStation, volume]);
 
-  const startPlayback = () => {
+  const startPlayback = (stationToPlay: StationPreset = activeStation) => {
     setIsPlaying(true);
-    if (activeStation.category === "ambient" && activeStation.noiseType) {
-      soundSynthesizer.startAmbientNoise(activeStation.noiseType, volume);
+    if (stationToPlay.category === "ambient" && stationToPlay.noiseType) {
+      soundSynthesizer.startAmbientNoise(stationToPlay.noiseType, volume);
+    } else {
+      soundSynthesizer.stopAmbientNoise();
     }
   };
 
@@ -169,10 +237,47 @@ export const AudioDock: React.FC<AudioDockProps> = ({
   };
 
   const handleNextStation = () => {
-    const currentIndex = STATIONS.findIndex((s) => s.id === activeStationId);
-    const nextStation = STATIONS[(currentIndex + 1) % STATIONS.length];
+    const currentIndex = stations.findIndex((s) => s.id === activeStationId);
+    const nextStation = stations[(currentIndex + 1) % stations.length];
     handleSelectStation(nextStation);
   };
+
+  // Listen for `play <url|preset>` CLI command
+  useEffect(() => {
+    const onCmdPlayUrl = (e: Event) => {
+      const custom = e as CustomEvent<{ url?: string }>;
+      const raw = custom.detail?.url?.trim();
+      if (!raw) return;
+
+      const lower = raw.toLowerCase();
+      const presetMatch = stations.find(
+        (s) =>
+          s.id.includes(lower) ||
+          s.name.toLowerCase().includes(lower)
+      );
+
+      if (presetMatch) {
+        setActiveStationId(presetMatch.id);
+        startPlayback(presetMatch);
+        setIsOpen(true);
+        return;
+      }
+
+      const customStation = parsePlayUrl(raw);
+      if (customStation) {
+        setStations((prev) => [
+          customStation,
+          ...prev.filter((s) => s.id !== "custom-stream"),
+        ]);
+        setActiveStationId(customStation.id);
+        startPlayback(customStation);
+        setIsOpen(true);
+      }
+    };
+
+    window.addEventListener("focus_cmd_play_url", onCmdPlayUrl);
+    return () => window.removeEventListener("focus_cmd_play_url", onCmdPlayUrl);
+  }, [stations, volume]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -193,7 +298,7 @@ export const AudioDock: React.FC<AudioDockProps> = ({
 
   return (
     <>
-      {/* Expandable Audio Popover anchored right above the 32px tmux status bar */}
+      {/* Expandable Audio Popover anchored right above the 28px status bar */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -201,9 +306,8 @@ export const AudioDock: React.FC<AudioDockProps> = ({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 10, opacity: 0 }}
             transition={{ duration: 0.14, ease: "easeOut" }}
-            className="fixed bottom-10 right-3 z-50 w-80 sm:w-96 bg-[#0c0c0e] border border-zinc-800 rounded-lg p-4 flex flex-col gap-3 text-zinc-100 font-mono"
+            className="fixed bottom-9 right-3 z-50 w-80 sm:w-96 bg-[#0c0c0e] border border-zinc-800 rounded-lg p-4 flex flex-col gap-3 text-zinc-100 font-mono"
           >
-            {/* Header */}
             <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
               <div className="flex items-center gap-2 text-xs">
                 <Music
@@ -242,7 +346,6 @@ export const AudioDock: React.FC<AudioDockProps> = ({
               </div>
             </div>
 
-            {/* Active Station */}
             {activeStation.category === "ambient" ? (
               <div className="p-3 rounded-md bg-[#09090b] border border-zinc-800 flex items-center justify-between">
                 <div className="space-y-0.5">
@@ -294,9 +397,8 @@ export const AudioDock: React.FC<AudioDockProps> = ({
               </div>
             )}
 
-            {/* Presets */}
-            <div className="grid grid-cols-2 gap-1.5">
-              {STATIONS.map((station) => {
+            <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
+              {stations.map((station) => {
                 const isSelected = activeStationId === station.id;
                 return (
                   <button
@@ -325,7 +427,6 @@ export const AudioDock: React.FC<AudioDockProps> = ({
               })}
             </div>
 
-            {/* Volume & Next */}
             <div className="flex items-center gap-3 pt-2 border-t border-zinc-800">
               <button
                 type="button"
@@ -362,51 +463,51 @@ export const AudioDock: React.FC<AudioDockProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Fixed 32px tmux-Style Bottom Status Bar */}
-      <footer className="fixed bottom-0 left-0 right-0 z-40 h-8 border-t border-zinc-800 bg-[#09090b] font-mono text-xs px-3 sm:px-5 flex items-center justify-between gap-3 select-none">
-        {/* Left: Mode | Today | Streak */}
-        <div className="flex items-center gap-2 sm:gap-3 text-zinc-400 truncate">
-          <span className="text-zinc-200">
+      {/* Fixed 28px tmux-Style Bottom Status Bar */}
+      <footer className="fixed bottom-0 left-0 right-0 z-40 h-7 border-t border-zinc-800 bg-[#09090b] font-mono text-[11px] px-3 sm:px-5 flex items-center justify-between gap-3 select-none">
+        {/* Left: MODE | TODAY | FLOW | ⌘K */}
+        <div className="flex items-center gap-2 sm:gap-2.5 text-zinc-500 truncate">
+          <span>
             MODE: <span className="text-[#10b981]">{MODE_LABELS[timerMode]}</span>
           </span>
-          <span className="text-zinc-700">|</span>
+          <span className="text-zinc-800">|</span>
           <span>
-            TODAY: <span className="text-zinc-200">{todayFormatted}h</span> /{" "}
-            {goalFormatted}h
+            TODAY: <span className="text-zinc-200">{todayFormatted}h</span>/{goalFormatted}h
           </span>
-          <span className="text-zinc-700 hidden sm:inline">|</span>
+          <span className="text-zinc-800 hidden sm:inline">|</span>
           <span className="hidden sm:inline">
-            STREAK: <span className="text-zinc-200">{streakDays}d</span>
+            FLOW:{" "}
+            <span
+              className={
+                flowScore >= 90
+                  ? "text-[#10b981]"
+                  : flowScore >= 70
+                  ? "text-zinc-200"
+                  : "text-zinc-400"
+              }
+            >
+              {flowScore}%
+            </span>
           </span>
+          <span className="text-zinc-800 hidden md:inline">|</span>
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            className="hidden md:inline text-zinc-400 hover:text-zinc-100 transition-colors"
+            title="Open Command Terminal (` or ⌘K)"
+          >
+            &#8984;K
+          </button>
         </div>
 
-        {/* Center: Quick Shortcut Hints */}
-        <div className="hidden lg:flex items-center gap-2 text-[11px] text-zinc-500">
-          <span>
-            <span className="text-zinc-300">Space</span> toggle
-          </span>
-          <span className="text-zinc-700">&bull;</span>
-          <span>
-            <span className="text-zinc-300">L</span> commit
-          </span>
-          <span className="text-zinc-700">&bull;</span>
-          <span>
-            <span className="text-zinc-300">Z</span> zen
-          </span>
-          <span className="text-zinc-700">&bull;</span>
-          <span>
-            <span className="text-zinc-300">&#8984;K</span> palette
-          </span>
-        </div>
-
-        {/* Right: Interactive Audio Drawer Trigger */}
+        {/* Right: Audio Trigger */}
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className={`flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors flex-shrink-0 ${
+          className={`flex items-center gap-1.5 transition-colors flex-shrink-0 ${
             isOpen || audioActive
-              ? "border-[#10b981]/50 text-[#10b981] bg-[#0c0c0e]"
-              : "border-zinc-800 text-zinc-400 hover:text-zinc-200 bg-[#0c0c0e]"
+              ? "text-[#10b981]"
+              : "text-zinc-500 hover:text-zinc-200"
           }`}
           title="Toggle Audio Drawer (S)"
         >

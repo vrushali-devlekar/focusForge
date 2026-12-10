@@ -1,9 +1,16 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Navbar } from "@/components/Navbar";
-import { FocusTimer, type TimerMode } from "@/components/dashboard/FocusTimer";
-import { FocusConstellation } from "@/components/dashboard/FocusConstellation";
+import {
+  FocusTimer,
+  type TimerMode,
+  getLocalDateString,
+} from "@/components/dashboard/FocusTimer";
+import {
+  FocusConstellation,
+  buildStandupMarkdown,
+} from "@/components/dashboard/FocusConstellation";
 import { AudioDock } from "@/components/dashboard/AudioDock";
 import { ThemeSettingsModal } from "@/components/profile/ThemeSettingsModal";
 import { CommandPalette } from "@/components/dashboard/CommandPalette";
@@ -28,7 +35,8 @@ function DashboardContent({ user }: DashboardClientProps) {
   const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
   const [todayDailyTotal, setTodayDailyTotal] = useState<number>(0);
   const [timerMode, setTimerMode] = useState<TimerMode>("freeflow");
-  const [streakDays, setStreakDays] = useState<number>(1);
+  const [flowScore, setFlowScore] = useState<number>(100);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [dailyGoalSeconds, setDailyGoalSeconds] = useState<number>(() => {
     if (typeof window !== "undefined") {
@@ -42,14 +50,54 @@ function DashboardContent({ user }: DashboardClientProps) {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isSoundscapesOpen, setIsSoundscapesOpen] = useState<boolean>(false);
 
-  const handleGoalChange = (newGoalSeconds: number) => {
-    setDailyGoalSeconds(newGoalSeconds);
-    localStorage.setItem("focus_daily_goal_seconds", String(newGoalSeconds));
-  };
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  }, []);
 
+  const handleGoalChange = useCallback(
+    (newGoalSeconds: number) => {
+      setDailyGoalSeconds(newGoalSeconds);
+      localStorage.setItem("focus_daily_goal_seconds", String(newGoalSeconds));
+      showToast(`Target updated: ${(newGoalSeconds / 3600).toFixed(1).replace(/\.0$/, "")}h`);
+    },
+    [showToast]
+  );
+
+  const handleStandupCommand = useCallback(async () => {
+    try {
+      const raw = localStorage.getItem("focus_session_logs");
+      const allLogs = raw ? JSON.parse(raw) : [];
+      const todayKey = getLocalDateString();
+      const todayLogs = allLogs.filter((s: { date: string }) => s.date === todayKey);
+      const md = buildStandupMarkdown(new Date(), todayLogs);
+      await navigator.clipboard.writeText(md);
+      showToast("Copied standup.md");
+    } catch {
+      showToast("Clipboard unavailable");
+    }
+  }, [showToast]);
+
+  // Toggle Dev Command Terminal with ` / ~ or Cmd/Ctrl + K
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (!isTyping && (e.key === "`" || e.key === "~")) {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
       }
@@ -81,12 +129,12 @@ function DashboardContent({ user }: DashboardClientProps) {
 
       <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-8">
         <FocusTimer
-          onActiveSecondsChange={(secs, running, dailyTotal, mode, streak) => {
+          onActiveSecondsChange={(secs, running, dailyTotal, mode, _streak, flow) => {
             setLiveSeconds(secs);
             setIsTimerRunning(running);
             setTodayDailyTotal(dailyTotal);
             setTimerMode(mode);
-            setStreakDays(streak);
+            setFlowScore(flow);
           }}
           dailyGoalSeconds={dailyGoalSeconds}
           onGoalChange={handleGoalChange}
@@ -101,14 +149,22 @@ function DashboardContent({ user }: DashboardClientProps) {
         />
       </main>
 
+      {/* Monospace CLI Toast */}
+      {toastMessage && (
+        <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 bg-[#0c0c0e] border border-zinc-800 text-[#10b981] font-mono text-xs px-3 py-1.5 rounded-md">
+          {toastMessage}
+        </div>
+      )}
+
       <AudioDock
         isTimerRunning={isTimerRunning}
         isOpenExternal={isSoundscapesOpen}
         onToggleExternal={(open) => setIsSoundscapesOpen(open)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         timerMode={timerMode}
         todaySeconds={combinedTodaySeconds}
         dailyGoalSeconds={dailyGoalSeconds}
-        streakDays={streakDays}
+        flowScore={flowScore}
       />
 
       <CommandPalette
@@ -120,6 +176,7 @@ function DashboardContent({ user }: DashboardClientProps) {
         isRunning={isTimerRunning}
         onCompleteAndLog={() => {
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "l" }));
+          showToast("Committed focus block");
         }}
         onResetTimer={() => {
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
@@ -133,10 +190,27 @@ function DashboardContent({ user }: DashboardClientProps) {
         onToggleShield={() => {
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
         }}
-        onSetMode={() => {}}
+        onSetMode={(mode) => {
+          window.dispatchEvent(
+            new CustomEvent("focus_cmd_set_mode", { detail: { mode } })
+          );
+        }}
         onSetGoal={(hrs) => handleGoalChange(hrs * 3600)}
         onEditTask={() => {
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "t" }));
+        }}
+        onStartTaskCommand={(rawTask) => {
+          window.dispatchEvent(
+            new CustomEvent("focus_cmd_start_task", { detail: { title: rawTask } })
+          );
+          showToast(`Started: ${rawTask}`);
+        }}
+        onStandupCommand={handleStandupCommand}
+        onPlayUrlCommand={(url) => {
+          window.dispatchEvent(
+            new CustomEvent("focus_cmd_play_url", { detail: { url } })
+          );
+          showToast("Audio stream loaded");
         }}
       />
 

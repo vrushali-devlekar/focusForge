@@ -16,6 +16,7 @@ export interface FocusConstellationProps {
 interface SessionLogEntry {
   id: string;
   hash?: string;
+  timestamp?: number;
   date: string;
   taskTitle: string;
   rawTitle?: string;
@@ -43,6 +44,26 @@ function formatCompactDuration(totalSeconds: number): string {
   return `${mins}m`;
 }
 
+export function buildStandupMarkdown(
+  date: Date,
+  sessions: SessionLogEntry[]
+): string {
+  const header = `### FocusForge Standup — ${format(date, "yyyy-MM-dd")}`;
+  const lines =
+    sessions.length > 0
+      ? sessions.map((s) => {
+          const parsed = parseTaskTitleAndTags(s.rawTitle || s.taskTitle);
+          const tags = s.tags && s.tags.length > 0 ? s.tags : parsed.tags;
+          const tagSuffix =
+            tags.length > 0 ? ` (${tags.map((t) => `\`${t}\``).join(" ")})` : "";
+          return `- **${parsed.cleanTitle}**${tagSuffix} — ${formatCompactDuration(
+            s.duration
+          )}`;
+        })
+      : ["- No focus sessions logged yet."];
+  return `${header}\n${lines.join("\n")}`;
+}
+
 export const FocusConstellation: React.FC<FocusConstellationProps> = ({
   todayLiveSeconds = 0,
   todayPropSeconds,
@@ -53,6 +74,7 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
   const [persistedHistory, setPersistedHistory] = useState<Record<string, number>>({});
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [copiedStandup, setCopiedStandup] = useState(false);
 
   const loadHistory = useCallback(() => {
@@ -104,28 +126,37 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
     return sessionLogs.filter((s) => s.date === activeDateStr);
   }, [activeDateStr, sessionLogs]);
 
-  const handleCopyStandup = async () => {
-    const header = `### FocusForge Standup — ${format(activeLogDate, "yyyy-MM-dd")}`;
-    const lines =
-      activeDaySessions.length > 0
-        ? activeDaySessions.map((s) => {
-            const parsed = parseTaskTitleAndTags(s.rawTitle || s.taskTitle);
-            const tags = s.tags && s.tags.length > 0 ? s.tags : parsed.tags;
-            const tagSuffix =
-              tags.length > 0 ? ` (${tags.map((t) => `\`${t}\``).join(" ")})` : "";
-            return `- **${parsed.cleanTitle}**${tagSuffix} — ${formatCompactDuration(
-              s.duration
-            )}`;
-          })
-        : ["- No focus sessions logged yet."];
+  const availableTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    activeDaySessions.forEach((s) => {
+      const parsed = parseTaskTitleAndTags(s.rawTitle || s.taskTitle);
+      const tags = s.tags && s.tags.length > 0 ? s.tags : parsed.tags;
+      tags.forEach((t) => tagSet.add(t));
+    });
+    return Array.from(tagSet);
+  }, [activeDaySessions]);
 
-    const markdown = `${header}\n${lines.join("\n")}`;
+  const filteredSessions = useMemo(() => {
+    if (!selectedTag) return activeDaySessions;
+    return activeDaySessions.filter((s) => {
+      const parsed = parseTaskTitleAndTags(s.rawTitle || s.taskTitle);
+      const tags = s.tags && s.tags.length > 0 ? s.tags : parsed.tags;
+      return tags.includes(selectedTag);
+    });
+  }, [activeDaySessions, selectedTag]);
+
+  useEffect(() => {
+    setSelectedTag(null);
+  }, [activeDateStr]);
+
+  const handleCopyStandup = useCallback(async () => {
+    const markdown = buildStandupMarkdown(activeLogDate, activeDaySessions);
     try {
       await navigator.clipboard.writeText(markdown);
       setCopiedStandup(true);
       setTimeout(() => setCopiedStandup(false), 2000);
     } catch {}
-  };
+  }, [activeLogDate, activeDaySessions]);
 
   return (
     <section
@@ -229,9 +260,9 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
         })}
       </div>
 
-      {/* 3. Borderless Git Log Stream */}
+      {/* 3. Borderless Git Log Stream with Filterable #tag Pills */}
       <div className="space-y-2 font-mono text-xs">
-        <div className="flex items-center justify-between text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-zinc-500">
           <div className="flex items-center gap-2">
             <span className="text-zinc-400">
               git log --oneline{" "}
@@ -259,20 +290,56 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
                 : "text-zinc-500 hover:text-zinc-200"
             }`}
           >
-            {copiedStandup ? "Copied!" : "Copy Standup MD"}
+            {copiedStandup ? "Copied standup.md" : "[ Copy Standup MD ]"}
           </button>
         </div>
 
+        {/* Filterable #tag Pills */}
+        {availableTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setSelectedTag(null)}
+              className={`px-1.5 py-0.5 rounded transition-colors ${
+                selectedTag === null
+                  ? "bg-zinc-900 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              all
+            </button>
+            {availableTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                className={`px-1.5 py-0.5 rounded transition-colors ${
+                  selectedTag === tag
+                    ? "bg-zinc-900 text-[#10b981]"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="space-y-1">
-          {activeDaySessions.length === 0 ? (
+          {filteredSessions.length === 0 ? (
             <p className="text-xs font-mono text-zinc-500">
               No commits {isViewingToday ? "today" : `on ${format(activeLogDate, "MMM d")}`} — press [L] to log a block
             </p>
           ) : (
-            activeDaySessions.map((session) => {
+            filteredSessions.map((session) => {
               const hash = session.hash || deriveHash(session.id, session.taskTitle);
               const parsed = parseTaskTitleAndTags(session.rawTitle || session.taskTitle);
               const tags = session.tags && session.tags.length > 0 ? session.tags : parsed.tags;
+              const tsNum = session.timestamp || Number(session.id);
+              const timeStr =
+                !isNaN(tsNum) && tsNum > 1000000000
+                  ? format(new Date(tsNum), "HH:mm")
+                  : null;
 
               return (
                 <div
@@ -281,14 +348,25 @@ export const FocusConstellation: React.FC<FocusConstellationProps> = ({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="text-[#10b981] flex-shrink-0">{hash}</span>
+                    {timeStr && (
+                      <span className="text-zinc-600 text-[11px] flex-shrink-0 hidden sm:inline">
+                        {timeStr}
+                      </span>
+                    )}
                     <span className="text-zinc-200 truncate">{parsed.cleanTitle}</span>
                     {tags.map((tag) => (
-                      <span
+                      <button
                         key={tag}
-                        className="hidden sm:inline-block text-[11px] text-zinc-500 flex-shrink-0"
+                        type="button"
+                        onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                        className={`hidden sm:inline-block text-[11px] flex-shrink-0 transition-colors ${
+                          selectedTag === tag
+                            ? "text-[#10b981]"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
                       >
                         {tag}
-                      </span>
+                      </button>
                     ))}
                   </div>
                   <span className="text-zinc-500 flex-shrink-0">
